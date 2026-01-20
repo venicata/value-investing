@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 const PROXY_URL = 'http://localhost:3000/api/quote';
+const SEARCH_URL = 'http://localhost:3000/api/search';
 
 export const yahooService = {
   async fetchStockData(ticker, cookie = '') {
@@ -153,6 +154,17 @@ export const yahooService = {
     } catch (error) {
       console.error('Yahoo Service Error:', error);
       throw error;
+    }
+  },
+
+  async searchAutocomplete(query) {
+    if (!query || query.length < 2) return [];
+    try {
+      const response = await axios.get(`${SEARCH_URL}/${query}`);
+      return response.data?.quotes || [];
+    } catch (error) {
+      console.error('Autocomplete Error:', error);
+      return [];
     }
   }
 };

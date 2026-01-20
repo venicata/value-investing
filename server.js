@@ -75,6 +75,21 @@ app.get('/api/quote/:ticker', async (req, res) => {
   }
 });
 
+app.get('/api/search/:query', async (req, res) => {
+  const { query } = req.params;
+  try {
+    const encodedQuery = encodeURIComponent(query);
+    const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodedQuery}&quotesCount=10&newsCount=0&enableFuzzyQuery=false&quotesQueryId=tss_match_query_v2`;
+    const response = await axios.get(url, {
+      headers: { 'User-Agent': USER_AGENT }
+    });
+    res.json(response.data);
+  } catch (error) {
+    console.error(`Search error for ${query}:`, error.message);
+    res.status(500).json({ error: 'Search failed' });
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`Local Proxy Server running on http://localhost:${PORT}`);
 });

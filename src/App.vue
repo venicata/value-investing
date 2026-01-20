@@ -4,9 +4,13 @@ import { Search, Trash2, RefreshCw, PlusCircle, Settings, X, ChevronDown, Chevro
 import { yahooService } from './services/yahooService';
 import { dbService } from './services/dbService';
 import { getColorByValue } from './utils/colors';
+import { tooltips } from './utils/tooltips';
 import MetricCard from './components/MetricCard.vue';
+import InfoTooltip from './components/InfoTooltip.vue';
 
 const ticker = ref('');
+const suggestions = ref([]);
+const showSuggestions = ref(false);
 const yahooCookie = ref(localStorage.getItem('yahoo_cookie') || '');
 const showSettings = ref(false);
 const loading = ref(false);
@@ -15,6 +19,37 @@ const savedStocks = ref([]);
 const expandedTickers = ref(new Set());
 const historyData = ref({});
 const error = ref('');
+
+let debounceTimer = null;
+const fetchSuggestions = async () => {
+  // Почистваме входа - само латински букви
+  ticker.value = ticker.value.replace(/[^a-zA-Z]/g, '');
+
+  if (ticker.value.length < 2) {
+    suggestions.value = [];
+    showSuggestions.value = false;
+    return;
+  }
+  
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(async () => {
+    const results = await yahooService.searchAutocomplete(ticker.value);
+    suggestions.value = results.filter(q => q.quoteType === 'EQUITY');
+    showSuggestions.value = suggestions.value.length > 0;
+  }, 500);
+};
+
+const selectTicker = (symbol) => {
+  ticker.value = symbol;
+  showSuggestions.value = false;
+  fetchStock();
+};
+
+const hideSuggestions = () => {
+  setTimeout(() => {
+    showSuggestions.value = false;
+  }, 200);
+};
 
 const sortedStocks = computed(() => {
   return [...savedStocks.value].sort((a, b) => {
@@ -33,12 +68,22 @@ const saveSettings = () => {
 };
 
 const fetchStock = async () => {
-  if (!ticker.value) return;
+  ticker.value = ticker.value.toUpperCase().replace(/[^A-Z]/g, '');
+  if (ticker.value.length < 2) {
+    error.value = 'Please enter at least 2 Latin letters.';
+    return;
+  }
   loading.value = true;
   error.value = '';
   try {
-    const data = await yahooService.fetchStockData(ticker.value.toUpperCase(), yahooCookie.value);
+    const data = await yahooService.fetchStockData(ticker.value, yahooCookie.value);
     currentStock.value = data;
+    
+    // Ако тикерът вече съществува в портфолиото, записваме автоматично новия запис
+    const isExisting = savedStocks.value.some(s => s.ticker === data.ticker);
+    if (isExisting) {
+      await saveCurrentStock(false); // Запазваме без да затваряме изгледа
+    }
   } catch (e) {
     error.value = 'Failed to fetch data. Check your cookie or ticker.';
     console.error(e);
@@ -47,7 +92,7 @@ const fetchStock = async () => {
   }
 };
 
-const saveCurrentStock = async () => {
+const saveCurrentStock = async (clearView = true) => {
   if (!currentStock.value) return;
   
   // Проверяваме дали вече имаме този тикер в любими, за да запазим статуса
@@ -59,8 +104,11 @@ const saveCurrentStock = async () => {
   
   await dbService.saveStock(stockToSave);
   await loadSavedStocks();
-  currentStock.value = null;
-  ticker.value = '';
+  
+  if (clearView) {
+    currentStock.value = null;
+    ticker.value = '';
+  }
 };
 
 const loadSavedStocks = async () => {
@@ -121,15 +169,18 @@ onMounted(loadSavedStocks);
     <div class="max-w-7xl mx-auto">
       <header class="mb-8 flex justify-between items-start">
         <div>
-          <h1 class="text-3xl font-bold text-gray-900 mb-2 flex items-center gap-2">
-            <BarChart3 class="text-blue-600 w-8 h-8" />
-            Value Investing Pro
-          </h1>
-          <p class="text-gray-600">Advanced analyzer based on Peter Lynch criteria</p>
-          <p class="text-[10px] font-bold text-blue-500 mt-1 uppercase tracking-widest bg-blue-50 px-2 py-1 rounded inline-block">
-            Formula: (Future Growth + Div Yield) / Forward P/E
-          </p>
-        </div>
+                <h1 class="text-3xl font-bold text-gray-900 mb-2 flex items-center gap-2">
+                  <BarChart3 class="text-blue-600 w-8 h-8" />
+                  Value Investing Pro
+                </h1>
+                <p class="text-gray-600">Advanced analyzer based on Peter Lynch criteria</p>
+                <div class="flex items-center gap-2 mt-1">
+                  <p class="text-[10px] font-bold text-blue-500 uppercase tracking-widest bg-blue-50 px-2 py-1 rounded inline-block">
+                    Formula: (Future Growth + Div Yield) / Forward P/E
+                  </p>
+                  <InfoTooltip :content="tooltips.peterLynch" />
+                </div>
+              </div>
         <button @click="showSettings = !showSettings" class="p-2 text-gray-500 hover:text-blue-600 transition-colors bg-white rounded-full shadow-sm border border-gray-100">
           <Settings class="w-6 h-6" />
         </button>
@@ -156,7 +207,31 @@ onMounted(loadSavedStocks);
       <div class="flex gap-4 mb-8">
         <div class="relative flex-1">
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-          <input v-model="ticker" @keyup.enter="fetchStock" placeholder="Enter Ticker (e.g. NVDA, TSLA, AAPL)" class="w-full pl-10 pr-4 py-3 rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm" />
+          <input 
+            v-model="ticker" 
+            @input="fetchSuggestions"
+            @keyup.enter="fetchStock" 
+            @focus="showSuggestions = suggestions.length > 0"
+            @blur="hideSuggestions"
+            placeholder="Enter Ticker (e.g. NVDA, TSLA, AAPL)" 
+            class="w-full pl-10 pr-4 py-3 rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm" 
+          />
+          
+          <!-- Autocomplete Suggestions -->
+          <div v-if="showSuggestions" class="absolute z-50 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-xl overflow-hidden">
+            <div 
+              v-for="s in suggestions" 
+              :key="s.symbol" 
+              @click="selectTicker(s.symbol)"
+              class="px-4 py-3 hover:bg-blue-50 cursor-pointer border-b border-gray-50 last:border-0 flex justify-between items-center"
+            >
+              <div class="flex flex-col">
+                <span class="font-bold text-gray-900">{{ s.symbol }}</span>
+                <span class="text-xs text-gray-500 truncate max-w-[200px]">{{ s.shortname || s.longname }}</span>
+              </div>
+              <div class="text-[10px] font-black text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded uppercase">{{ s.exchDisp }}</div>
+            </div>
+          </div>
         </div>
         <button @click="fetchStock" :disabled="loading" class="px-8 py-3 bg-blue-600 text-white rounded-lg font-bold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2 shadow-md transition-all">
           <RefreshCw v-if="loading" class="animate-spin w-5 h-5" />
@@ -168,9 +243,9 @@ onMounted(loadSavedStocks);
         {{ error }}
       </div>
 
-      <!-- Current Stock Details -->
-      <div v-if="currentStock" class="mb-8 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden">
-        <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gradient-to-r from-blue-50 to-white">
+             <!-- Current Stock Details -->
+             <div v-if="currentStock" class="mb-8 bg-white rounded-xl shadow-xl border border-gray-100">
+               <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gradient-to-r from-blue-50 to-white rounded-t-xl">
           <div class="flex items-center gap-6">
             <div>
               <h2 class="text-3xl font-black text-gray-900 leading-none">{{ currentStock.ticker }}</h2>
@@ -188,41 +263,41 @@ onMounted(loadSavedStocks);
           </button>
         </div>
         
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 p-8">
-          <div class="space-y-4">
-            <h3 class="font-black text-gray-400 uppercase text-[10px] tracking-[2px] mb-4">Growth & Dividend</h3>
-            <MetricCard label="Future EPS Growth" :value="currentStock.growthEstimate + '%'" />
-            <MetricCard label="Div Yield" :value="currentStock.dividendYield + '%'" />
-            <MetricCard label="PEG Ratio" :value="currentStock.peg" :class="getColorByValue(currentStock.peg, [-5, 1], [1, 1.5], [1.5, 500])" />
-          </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 p-8">
+                <div class="space-y-4">
+                  <h3 class="font-black text-gray-400 uppercase text-[10px] tracking-[2px] mb-4">Growth & Dividend</h3>
+                  <MetricCard label="Future EPS Growth" :value="currentStock.growthEstimate + '%'" />
+                  <MetricCard label="Div Yield" :value="currentStock.dividendYield + '%'" :info="tooltips.dividendYield" />
+                  <MetricCard label="PEG Ratio" :value="currentStock.peg" :class="getColorByValue(currentStock.peg, [-5, 1], [1, 1.5], [1.5, 500])" :info="tooltips.peg" />
+                </div>
 
-          <div class="space-y-4">
-            <h3 class="font-black text-gray-400 uppercase text-[10px] tracking-[2px] mb-4">Valuation</h3>
-            <MetricCard label="Trailing P/E" :value="currentStock.trailingPE" />
-            <MetricCard label="Forward P/E" :value="currentStock.forwardPE" />
-            <MetricCard label="Price/Book" :value="currentStock.pb" :class="getColorByValue(currentStock.pb, [-5, 1], [1, 2], [2, 500])" />
-          </div>
+                <div class="space-y-4">
+                  <h3 class="font-black text-gray-400 uppercase text-[10px] tracking-[2px] mb-4">Valuation</h3>
+                  <MetricCard label="Trailing P/E" :value="currentStock.trailingPE" />
+                  <MetricCard label="Forward P/E" :value="currentStock.forwardPE" :info="tooltips.forwardPE" />
+                  <MetricCard label="Price/Book" :value="currentStock.pb" :class="getColorByValue(currentStock.pb, [-5, 1], [1, 2], [2, 500])" :info="tooltips.pb" />
+                </div>
 
-          <div class="space-y-4">
-            <h3 class="font-black text-gray-400 uppercase text-[10px] tracking-[2px] mb-4">Profitability</h3>
-            <MetricCard label="Profit Margin" :value="currentStock.profitMargin + '%'" :class="getColorByValue(currentStock.profitMargin, [10, 500], [3, 10], [-50, 3])" />
-            <MetricCard label="ROE" :value="currentStock.roe + '%'" :class="getColorByValue(currentStock.roe, [10, 1000], [3, 10], [-50, 3])" />
-            <MetricCard label="ROIC" :value="currentStock.roic + '%'" :class="getColorByValue(currentStock.roic, [15, 500], [5, 15], [-500, 5])" />
-          </div>
+                <div class="space-y-4">
+                  <h3 class="font-black text-gray-400 uppercase text-[10px] tracking-[2px] mb-4">Profitability</h3>
+                  <MetricCard label="Profit Margin" :value="currentStock.profitMargin + '%'" :class="getColorByValue(currentStock.profitMargin, [10, 500], [3, 10], [-50, 3])" :info="tooltips.profitMargin" />
+                  <MetricCard label="ROE" :value="currentStock.roe + '%'" :class="getColorByValue(currentStock.roe, [10, 1000], [3, 10], [-50, 3])" :info="tooltips.roe" />
+                  <MetricCard label="ROIC" :value="currentStock.roic + '%'" :class="getColorByValue(currentStock.roic, [15, 500], [5, 15], [-500, 5])" :info="tooltips.roic" />
+                </div>
 
-          <div class="space-y-4">
-            <h3 class="font-black text-gray-400 uppercase text-[10px] tracking-[2px] mb-4">Debt & Health</h3>
-            <MetricCard label="Debt to Equity" :value="currentStock.debtToEquity + '%'" :class="getColorByValue(currentStock.debtToEquity, [0, 50], [50, 75], [75, 10000])" />
-            <MetricCard label="Int. Coverage" :value="currentStock.interestCoverage" :class="getColorByValue(currentStock.interestCoverage, [8, 5000], [2, 8], [-5, 2])" />
-            <MetricCard label="Debt to EBITDA" :value="currentStock.debtToEbitda" :class="getColorByValue(currentStock.debtToEbitda, [0, 2], [2, 4], [4, 500])" />
-            <MetricCard label="Price to FCF" :value="currentStock.priceToFcf" :class="getColorByValue(currentStock.priceToFcf, [0, 10], [10, 20], [20, 500], [-100, -0.99])" />
-          </div>
-        </div>
+                <div class="space-y-4">
+                  <h3 class="font-black text-gray-400 uppercase text-[10px] tracking-[2px] mb-4">Debt & Health</h3>
+                  <MetricCard label="Debt to Equity" :value="currentStock.debtToEquity + '%'" :class="getColorByValue(currentStock.debtToEquity, [0, 50], [50, 75], [75, 10000])" :info="tooltips.debtToEquity" />
+                  <MetricCard label="Int. Coverage" :value="currentStock.interestCoverage" :class="getColorByValue(currentStock.interestCoverage, [8, 5000], [2, 8], [-5, 2])" :info="tooltips.interestCoverage" />
+                  <MetricCard label="Debt to EBITDA" :value="currentStock.debtToEbitda" :class="getColorByValue(currentStock.debtToEbitda, [0, 2], [2, 4], [4, 500])" :info="tooltips.debtToEbitda" />
+                  <MetricCard label="Price to FCF" :value="currentStock.priceToFcf" :class="getColorByValue(currentStock.priceToFcf, [0, 10], [10, 20], [20, 500], [-100, -0.99])" :info="tooltips.priceToFcf" />
+                </div>
+              </div>
       </div>
 
-      <!-- Portfolio Table -->
-      <div class="bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden">
-        <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+             <!-- Portfolio Table -->
+             <div class="bg-white rounded-xl shadow-xl border border-gray-100">
+               <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50 rounded-t-xl">
           <h2 class="text-xl font-black text-gray-800 uppercase tracking-tight">Saved Portfolio</h2>
           <div class="flex items-center gap-2 text-xs font-bold text-gray-400 bg-white px-3 py-1 rounded-full border border-gray-200">
             <Star class="w-3 h-3 text-yellow-400 fill-yellow-400" />
@@ -231,18 +306,18 @@ onMounted(loadSavedStocks);
         </div>
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse">
-            <thead>
-              <tr class="bg-white text-gray-400 text-[10px] uppercase font-black tracking-widest border-b border-gray-100">
-                <th class="px-6 py-5">Ticker</th>
-                <th class="px-6 py-5">Lynch Score</th>
-                <th class="px-6 py-5">D/E</th>
-                <th class="px-6 py-5">Int. Cov.</th>
-                <th class="px-6 py-5">D/EBITDA</th>
-                <th class="px-6 py-5">P/FCF</th>
-                <th class="px-6 py-5">ROIC</th>
-                <th class="px-6 py-5 text-right">Actions</th>
-              </tr>
-            </thead>
+                    <thead>
+                      <tr class="bg-white text-gray-400 text-[10px] uppercase font-black tracking-widest border-b border-gray-100">
+                        <th class="px-6 py-5">Ticker</th>
+                        <th class="px-6 py-5">Lynch Score <InfoTooltip :content="tooltips.peterLynch" /></th>
+                        <th class="px-6 py-5">D/E <InfoTooltip :content="tooltips.debtToEquity" /></th>
+                        <th class="px-6 py-5">Int. Cov. <InfoTooltip :content="tooltips.interestCoverage" /></th>
+                        <th class="px-6 py-5">D/EBITDA <InfoTooltip :content="tooltips.debtToEbitda" /></th>
+                        <th class="px-6 py-5">P/FCF <InfoTooltip :content="tooltips.priceToFcf" /></th>
+                        <th class="px-6 py-5">ROIC <InfoTooltip :content="tooltips.roic" /></th>
+                        <th class="px-6 py-5 text-right">Actions</th>
+                      </tr>
+                    </thead>
             <tbody class="divide-y divide-gray-50">
               <template v-for="stock in sortedStocks" :key="stock.ticker">
                 <tr class="hover:bg-blue-50/30 transition-colors group cursor-pointer" @click="toggleExpand(stock.ticker)">
@@ -298,19 +373,58 @@ onMounted(loadSavedStocks);
                             <span class="text-[10px] font-black text-gray-400 block uppercase mb-1">{{ new Date(entry.updatedAt).toLocaleString() }}</span>
                             <span class="text-sm font-black text-blue-600">Score: {{ entry.peterLynchScore }}</span>
                           </div>
-                          <div class="flex flex-wrap gap-4 text-[10px] font-bold text-gray-600">
-                            <div class="flex flex-col"><span>D/E</span><span :class="getColorByValue(entry.debtToEquity, [0, 50], [50, 75], [75, 10000])" class="rounded px-1 border mt-0.5">{{ entry.debtToEquity }}%</span></div>
-                            <div class="flex flex-col"><span>Int.Cov</span><span :class="getColorByValue(entry.interestCoverage, [8, 5000], [2, 8], [-5, 2])" class="rounded px-1 border mt-0.5">{{ entry.interestCoverage }}</span></div>
-                            <div class="flex flex-col"><span>D/EBITDA</span><span :class="getColorByValue(entry.debtToEbitda, [0, 2], [2, 4], [4, 500])" class="rounded px-1 border mt-0.5">{{ entry.debtToEbitda }}</span></div>
-                            <div class="flex flex-col"><span>P/FCF</span><span :class="getColorByValue(entry.priceToFcf, [0, 10], [10, 20], [20, 500], [-100, -0.99])" class="rounded px-1 border mt-0.5">{{ entry.priceToFcf }}</span></div>
-                            <div class="flex flex-col"><span>ROIC</span><span :class="getColorByValue(entry.roic, [15, 500], [5, 15], [-500, 5])" class="rounded px-1 border mt-0.5">{{ entry.roic }}%</span></div>
-                            <div class="flex flex-col"><span>PE (F)</span><span class="mt-0.5">{{ entry.forwardPE }}</span></div>
-                            <div class="flex flex-col"><span>Growth</span><span class="mt-0.5">{{ entry.growthEstimate }}%</span></div>
-                            <div class="flex flex-col"><span>Div.Y</span><span class="mt-0.5">{{ entry.dividendYield }}%</span></div>
-                            <div class="flex flex-col"><span>ROE</span><span class="mt-0.5">{{ entry.roe }}%</span></div>
-                            <div class="flex flex-col"><span>Margin</span><span class="mt-0.5">{{ entry.profitMargin }}%</span></div>
-                            <div class="flex flex-col"><span>PEG</span><span class="mt-0.5">{{ entry.peg }}</span></div>
-                          </div>
+                             <div class="flex flex-wrap gap-4 text-[10px] font-bold text-gray-600">
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">D/E <InfoTooltip :content="tooltips.debtToEquity" /></span>
+                                 <span :class="getColorByValue(entry.debtToEquity, [0, 50], [50, 75], [75, 10000])" class="rounded px-1 border mt-0.5">{{ entry.debtToEquity }}%</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">Int.Cov <InfoTooltip :content="tooltips.interestCoverage" /></span>
+                                 <span :class="getColorByValue(entry.interestCoverage, [8, 5000], [2, 8], [-5, 2])" class="rounded px-1 border mt-0.5">{{ entry.interestCoverage }}</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">D/EBITDA <InfoTooltip :content="tooltips.debtToEbitda" /></span>
+                                 <span :class="getColorByValue(entry.debtToEbitda, [0, 2], [2, 4], [4, 500])" class="rounded px-1 border mt-0.5">{{ entry.debtToEbitda }}</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">P/FCF <InfoTooltip :content="tooltips.priceToFcf" /></span>
+                                 <span :class="getColorByValue(entry.priceToFcf, [0, 10], [10, 20], [20, 500], [-100, -0.99])" class="rounded px-1 border mt-0.5">{{ entry.priceToFcf }}</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">ROIC <InfoTooltip :content="tooltips.roic" /></span>
+                                 <span :class="getColorByValue(entry.roic, [15, 500], [5, 15], [-500, 5])" class="rounded px-1 border mt-0.5">{{ entry.roic }}%</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">ROE <InfoTooltip :content="tooltips.roe" /></span>
+                                 <span :class="getColorByValue(entry.roe, [10, 1000], [3, 10], [-50, 3])" class="rounded px-1 border mt-0.5">{{ entry.roe }}%</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">ROA <InfoTooltip :content="tooltips.roa" /></span>
+                                 <span :class="getColorByValue(entry.roa, [7, 1000], [3, 7], [-50, 3])" class="rounded px-1 border mt-0.5">{{ entry.roa }}%</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">Margin <InfoTooltip :content="tooltips.profitMargin" /></span>
+                                 <span :class="getColorByValue(entry.profitMargin, [10, 500], [3, 10], [-50, 3])" class="rounded px-1 border mt-0.5">{{ entry.profitMargin }}%</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">PEG <InfoTooltip :content="tooltips.peg" /></span>
+                                 <span :class="getColorByValue(entry.peg, [-5, 1], [1, 1.5], [1.5, 500])" class="rounded px-1 border mt-0.5">{{ entry.peg }}</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">P/B <InfoTooltip :content="tooltips.pb" /></span>
+                                 <span :class="getColorByValue(entry.pb, [-5, 1], [1, 2], [2, 500])" class="rounded px-1 border mt-0.5">{{ entry.pb }}</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">EV/EBITDA <InfoTooltip :content="tooltips.evToEbitda" /></span>
+                                 <span :class="getColorByValue(entry.evToEbitda, [0, 5], [5, 10], [10, 30])" class="rounded px-1 border mt-0.5">{{ entry.evToEbitda }}</span>
+                               </div>
+                               <div class="flex flex-col">
+                                 <span class="flex items-center gap-1">PE (F) <InfoTooltip :content="tooltips.forwardPE" /></span>
+                                 <span class="rounded px-1 border mt-0.5">{{ entry.forwardPE }}</span>
+                               </div>
+                               <div class="flex flex-col"><span>Growth</span><span class="rounded px-1 border mt-0.5">{{ entry.growthEstimate }}%</span></div>
+                               <div class="flex flex-col"><span>Div.Y</span><span class="rounded px-1 border mt-0.5">{{ entry.dividendYield }}%</span></div>
+                             </div>
                         </div>
                       </div>
                     </div>
