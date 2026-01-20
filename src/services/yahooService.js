@@ -27,10 +27,13 @@ export const yahooService = {
       const stats = result.defaultKeyStatistics || {};
       const summary = result.summaryDetail || {};
       
-      // Извличаме историческите данни (годишни)
+      // Извличаме историческите данни (годишни и тримесечни за fallback)
       const incomeStmt = result.incomeStatementHistory?.incomeStatementHistory?.[0] || {};
+      const incomeStmtQ = result.incomeStatementHistoryQuarterly?.incomeStatementHistory?.[0] || {};
       const balanceSheet = result.balanceSheetHistory?.balanceSheetStatements?.[0] || {};
+      const balanceSheetQ = result.balanceSheetHistoryQuarterly?.balanceSheetStatements?.[0] || {};
       const cashFlowStmt = result.cashflowStatementHistory?.cashflowStatements?.[0] || {};
+      const cashFlowStmtQ = result.cashflowStatementHistoryQuarterly?.cashflowStatements?.[0] || {};
 
       // --- ДАННИ ОТ ДЕБЪГ ЛОГА И EXCEL REFERENCE ---
       
@@ -39,27 +42,44 @@ export const yahooService = {
       const opMargin = getVal('financialData.operatingMargins') || 0;
       
       // 1. EBIT (Earnings Before Interest and Taxes)
-      // Пробваме директно EBIT, после Operating Income, после изчисляваме от Revenue * Margin
       const ebit = getVal('ebit', incomeStmt) || 
+                   getVal('ebit', incomeStmtQ) ||
                    getVal('operatingIncome', incomeStmt) || 
+                   getVal('operatingIncome', incomeStmtQ) ||
                    (revenue * opMargin) || 
                    0;
       
       // 2. Interest Expense
-      // Обикновено е отрицателно число в Yahoo, взимаме абсолютна стойност
-      const interestExpense = Math.abs(getVal('interestExpense', incomeStmt)) || 0;
+      // Търсим динамично всяко поле, което съдържа "interest" и "expense", за по-голяма гъвкавост
+      const findInterest = (obj) => {
+        if (!obj || Object.keys(obj).length === 0) return 0;
+        const keys = Object.keys(obj);
+        // Първо търсим точно съвпадение за разход
+        const expenseKey = keys.find(k => k.toLowerCase().includes('interest') && k.toLowerCase().includes('expense'));
+        if (expenseKey) return getVal(expenseKey, obj);
+        // Ако няма, търсим каквото и да е поле с "interest" (може да е нетно)
+        const anyInterestKey = keys.find(k => k.toLowerCase().includes('interest'));
+        if (anyInterestKey) return getVal(anyInterestKey, obj);
+        return 0;
+      };
+
+      const interestExpense = Math.abs(
+        findInterest(incomeStmt) || 
+        findInterest(incomeStmtQ) || 
+        0
+      );
 
       // 3. Debt
-      // Взимаме Total Debt от financialData или събираме от баланса
       const totalDebt = getVal('financialData.totalDebt') || 
-                        ((getVal('longTermDebt', balanceSheet) || 0) + (getVal('shortLongTermDebt', balanceSheet) || 0)) || 
+                        ((getVal('longTermDebt', balanceSheet) || getVal('longTermDebt', balanceSheetQ) || 0) + 
+                         (getVal('shortLongTermDebt', balanceSheet) || getVal('shortLongTermDebt', balanceSheetQ) || 0)) || 
                         0;
       
       // 4. Equity
-      // Взимаме Total Stockholder Equity или изчисляваме от Book Value
       let totalEquity = getVal('totalStockholderEquity', balanceSheet) || 
-                         (getVal('defaultKeyStatistics.bookValue') * getVal('defaultKeyStatistics.sharesOutstanding')) || 
-                         0;
+                        getVal('totalStockholderEquity', balanceSheetQ) ||
+                        (getVal('defaultKeyStatistics.bookValue') * getVal('defaultKeyStatistics.sharesOutstanding')) || 
+                        0;
       
       // Fallback за Equity чрез Market Cap / PB
       if (!totalEquity || totalEquity === 0) {
@@ -68,15 +88,15 @@ export const yahooService = {
       }
 
       // 5. EBITDA
-      // Пробваме financialData, после изчисляваме (EBIT + Depreciation/Amortization)
       const ebitda = getVal('financialData.ebitda') || 
-                     (ebit + (getVal('depreciation', cashFlowStmt) || 0)) || 
-                     (ebit * 1.2) || // Груба оценка ако всичко друго липсва
+                     (ebit + (getVal('depreciation', cashFlowStmt) || getVal('depreciation', cashFlowStmtQ) || 0)) || 
+                     (ebit * 1.2) || 
                      0;
 
       // 6. Free Cash Flow
       const freeCashFlow = getVal('financialData.freeCashflow') || 
-                           ((getVal('totalCashFromOperatingActivities', cashFlowStmt) || 0) + (getVal('capitalExpenditures', cashFlowStmt) || 0)) || 
+                           ((getVal('totalCashFromOperatingActivities', cashFlowStmt) || getVal('totalCashFromOperatingActivities', cashFlowStmtQ) || 0) + 
+                            (getVal('capitalExpenditures', cashFlowStmt) || getVal('capitalExpenditures', cashFlowStmtQ) || 0)) || 
                            0;
 
       // --- КРАЙНИ ИЗЧИСЛЕНИЯ (Вашите формули) ---
@@ -130,6 +150,16 @@ export const yahooService = {
         peg = forwardPE / growthEstimate;
       }
 
+      // СЪБИРАМЕ ВСИЧКИ ПАРАМЕТРИ ЗА ДЕБЪГ (като в Excel notes)
+      const rawMetrics = {
+        summary: summary,
+        stats: stats,
+        financials: financials,
+        incomeStatement: incomeStmt,
+        balanceSheet: balanceSheet,
+        cashFlow: cashFlowStmt
+      };
+
       return {
         ticker,
         marketCap,
@@ -149,7 +179,8 @@ export const yahooService = {
         pb: (getVal('summaryDetail.priceToBook') || getVal('defaultKeyStatistics.priceToBook') || 0).toFixed(2),
         peg: peg.toFixed(2),
         evToEbitda: (getVal('defaultKeyStatistics.enterpriseToEbitda') || 0).toFixed(2),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
+        rawMetrics // Добавяме суровите данни тук
       };
     } catch (error) {
       console.error('Yahoo Service Error:', error);

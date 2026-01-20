@@ -41,6 +41,9 @@ app.get('/api/quote/:ticker', async (req, res) => {
       'incomeStatementHistory',
       'balanceSheetHistory',
       'cashflowStatementHistory',
+      'incomeStatementHistoryQuarterly', // Added quarterly as fallback
+      'balanceSheetHistoryQuarterly',
+      'cashflowStatementHistoryQuarterly',
       'earnings',
       'earningsTrend'
     ].join(',');

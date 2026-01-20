@@ -11,6 +11,8 @@ import InfoTooltip from './components/InfoTooltip.vue';
 const ticker = ref('');
 const suggestions = ref([]);
 const showSuggestions = ref(false);
+const showRawData = ref(false);
+
 const yahooCookie = ref(localStorage.getItem('yahoo_cookie') || '');
 const showSettings = ref(false);
 const loading = ref(false);
@@ -18,7 +20,16 @@ const currentStock = ref(null);
 const savedStocks = ref([]);
 const expandedTickers = ref(new Set());
 const historyData = ref({});
+const expandedRawHistory = ref(new Set());
 const error = ref('');
+
+const toggleRawHistory = (id) => {
+  if (expandedRawHistory.value.has(id)) {
+    expandedRawHistory.value.delete(id);
+  } else {
+    expandedRawHistory.value.add(id);
+  }
+};
 
 let debounceTimer = null;
 const fetchSuggestions = async () => {
@@ -246,12 +257,18 @@ onMounted(loadSavedStocks);
              <!-- Current Stock Details -->
              <div v-if="currentStock" class="mb-8 bg-white rounded-xl shadow-xl border border-gray-100">
                <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gradient-to-r from-blue-50 to-white rounded-t-xl">
-          <div class="flex items-center gap-6">
-            <div>
-              <h2 class="text-3xl font-black text-gray-900 leading-none">{{ currentStock.ticker }}</h2>
-              <p class="text-xs text-gray-400 mt-1 uppercase font-bold tracking-widest">Fetched: {{ new Date(currentStock.updatedAt).toLocaleString() }}</p>
-            </div>
-            <div class="h-12 w-[1px] bg-gray-200"></div>
+                 <div class="flex items-center gap-6">
+                   <div class="flex items-center gap-2">
+                     <div>
+                       <h2 class="text-3xl font-black text-gray-900 leading-none">{{ currentStock.ticker }}</h2>
+                       <p class="text-xs text-gray-400 mt-1 uppercase font-bold tracking-widest">Fetched: {{ new Date(currentStock.updatedAt).toLocaleString() }}</p>
+                     </div>
+                     <button @click="showRawData = !showRawData" class="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all ml-2" title="Toggle Debug Data">
+                       <History v-if="!showRawData" class="w-5 h-5" />
+                       <X v-else class="w-5 h-5" />
+                     </button>
+                   </div>
+                   <div class="h-12 w-[1px] bg-gray-200"></div>
             <div class="flex flex-col">
               <span class="text-[10px] text-gray-400 uppercase font-black tracking-tighter">Peter Lynch Score</span>
               <span class="text-3xl font-black text-blue-600">{{ currentStock.peterLynchScore }}</span>
@@ -259,11 +276,40 @@ onMounted(loadSavedStocks);
           </div>
           <button @click="saveCurrentStock" class="flex items-center gap-2 px-8 py-4 bg-green-600 text-white rounded-xl hover:bg-green-700 shadow-lg transform hover:scale-105 transition-all font-black uppercase text-sm">
             <PlusCircle class="w-5 h-5" />
-            Save to Portfolio
-          </button>
-        </div>
-        
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 p-8">
+                   Save to Portfolio
+                 </button>
+               </div>
+
+               <!-- Raw Debug Data (Expandable) -->
+               <div v-if="showRawData" class="p-8 bg-gray-900 text-gray-300 border-b border-gray-800">
+                 <div class="flex items-center justify-between mb-6">
+                   <h3 class="text-blue-400 font-black uppercase tracking-widest text-xs flex items-center gap-2">
+                     <History class="w-4 h-4" />
+                     Raw Yahoo Finance Data (3-Column View)
+                   </h3>
+                   <span class="text-[10px] text-gray-500 font-mono">Use for verification against Excel</span>
+                 </div>
+                 
+                 <div class="space-y-8">
+                   <div v-for="(data, section) in currentStock.rawMetrics" :key="section">
+                     <h4 class="text-white font-bold text-[10px] mb-3 uppercase bg-gray-800 px-2 py-1 rounded inline-block">{{ section }}</h4>
+                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-1">
+                       <template v-for="(val, key) in data" :key="key">
+                         <div v-if="val !== null && typeof val !== 'object'" class="flex justify-between text-[10px] border-b border-gray-800/50 pb-0.5">
+                           <span class="text-gray-500">{{ key }}:</span>
+                           <span class="font-mono text-blue-300">{{ val }}</span>
+                         </div>
+                         <div v-else-if="val && typeof val === 'object' && val.raw !== undefined" class="flex justify-between text-[10px] border-b border-gray-800/50 pb-0.5">
+                           <span class="text-gray-500">{{ key }}:</span>
+                           <span class="font-mono text-green-400">{{ val.raw }}</span>
+                         </div>
+                       </template>
+                     </div>
+                   </div>
+                 </div>
+               </div>
+               
+               <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 p-8">
                 <div class="space-y-4">
                   <h3 class="font-black text-gray-400 uppercase text-[10px] tracking-[2px] mb-4">Growth & Dividend</h3>
                   <MetricCard label="Future EPS Growth" :value="currentStock.growthEstimate + '%'" />
@@ -367,66 +413,95 @@ onMounted(loadSavedStocks);
                         <History class="w-4 h-4 text-gray-400" />
                         <h4 class="text-xs font-black text-gray-500 uppercase tracking-widest">Full History Records</h4>
                       </div>
-                      <div class="grid grid-cols-1 gap-2">
-                        <div v-for="entry in historyData[stock.ticker]" :key="entry.id" class="bg-white p-4 rounded-xl border border-gray-100 shadow-sm flex flex-wrap gap-y-4 items-center justify-between hover:border-blue-200 transition-all">
-                          <div class="w-full md:w-auto">
-                            <span class="text-[10px] font-black text-gray-400 block uppercase mb-1">{{ new Date(entry.updatedAt).toLocaleString() }}</span>
-                            <span class="text-sm font-black text-blue-600">Score: {{ entry.peterLynchScore }}</span>
-                          </div>
-                             <div class="flex flex-wrap gap-4 text-[10px] font-bold text-gray-600">
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">D/E <InfoTooltip :content="tooltips.debtToEquity" /></span>
-                                 <span :class="getColorByValue(entry.debtToEquity, [0, 50], [50, 75], [75, 10000])" class="rounded px-1 border mt-0.5">{{ entry.debtToEquity }}%</span>
+                             <div class="grid grid-cols-1 gap-2">
+                               <div v-for="entry in historyData[stock.ticker]" :key="entry.id" class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden hover:border-blue-200 transition-all">
+                                 <div class="p-4 flex flex-wrap gap-y-4 items-center justify-between">
+                                   <div class="flex items-center gap-4">
+                                     <div class="w-full md:w-auto">
+                                       <span class="text-[10px] font-black text-gray-400 block uppercase mb-1">{{ new Date(entry.updatedAt).toLocaleString() }}</span>
+                                       <span class="text-sm font-black text-blue-600">Score: {{ entry.peterLynchScore }}</span>
+                                     </div>
+                                     <button @click="toggleRawHistory(entry.id)" class="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-all" title="Toggle Raw Data">
+                                       <History v-if="!expandedRawHistory.has(entry.id)" class="w-4 h-4" />
+                                       <X v-else class="w-4 h-4" />
+                                     </button>
+                                   </div>
+                                   <div class="flex flex-wrap gap-4 text-[10px] font-bold text-gray-600">
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">D/E <InfoTooltip :content="tooltips.debtToEquity" /></span>
+                                       <span :class="getColorByValue(entry.debtToEquity, [0, 50], [50, 75], [75, 10000])" class="rounded px-1 border mt-0.5">{{ entry.debtToEquity }}%</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">Int.Cov <InfoTooltip :content="tooltips.interestCoverage" /></span>
+                                       <span :class="getColorByValue(entry.interestCoverage, [8, 5000], [2, 8], [-5, 2])" class="rounded px-1 border mt-0.5">{{ entry.interestCoverage }}</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">D/EBITDA <InfoTooltip :content="tooltips.debtToEbitda" /></span>
+                                       <span :class="getColorByValue(entry.debtToEbitda, [0, 2], [2, 4], [4, 500])" class="rounded px-1 border mt-0.5">{{ entry.debtToEbitda }}</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">P/FCF <InfoTooltip :content="tooltips.priceToFcf" /></span>
+                                       <span :class="getColorByValue(entry.priceToFcf, [0, 10], [10, 20], [20, 500], [-100, -0.99])" class="rounded px-1 border mt-0.5">{{ entry.priceToFcf }}</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">ROIC <InfoTooltip :content="tooltips.roic" /></span>
+                                       <span :class="getColorByValue(entry.roic, [15, 500], [5, 15], [-500, 5])" class="rounded px-1 border mt-0.5">{{ entry.roic }}%</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">ROE <InfoTooltip :content="tooltips.roe" /></span>
+                                       <span :class="getColorByValue(entry.roe, [10, 1000], [3, 10], [-50, 3])" class="rounded px-1 border mt-0.5">{{ entry.roe }}%</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">ROA <InfoTooltip :content="tooltips.roa" /></span>
+                                       <span :class="getColorByValue(entry.roa, [7, 1000], [3, 7], [-50, 3])" class="rounded px-1 border mt-0.5">{{ entry.roa }}%</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">Margin <InfoTooltip :content="tooltips.profitMargin" /></span>
+                                       <span :class="getColorByValue(entry.profitMargin, [10, 500], [3, 10], [-50, 3])" class="rounded px-1 border mt-0.5">{{ entry.profitMargin }}%</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">PEG <InfoTooltip :content="tooltips.peg" /></span>
+                                       <span :class="getColorByValue(entry.peg, [-5, 1], [1, 1.5], [1.5, 500])" class="rounded px-1 border mt-0.5">{{ entry.peg }}</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">P/B <InfoTooltip :content="tooltips.pb" /></span>
+                                       <span :class="getColorByValue(entry.pb, [-5, 1], [1, 2], [2, 500])" class="rounded px-1 border mt-0.5">{{ entry.pb }}</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">EV/EBITDA <InfoTooltip :content="tooltips.evToEbitda" /></span>
+                                       <span :class="getColorByValue(entry.evToEbitda, [0, 5], [5, 10], [10, 30])" class="rounded px-1 border mt-0.5">{{ entry.evToEbitda }}</span>
+                                     </div>
+                                     <div class="flex flex-col">
+                                       <span class="flex items-center gap-1">PE (F) <InfoTooltip :content="tooltips.forwardPE" /></span>
+                                       <span class="rounded px-1 border mt-0.5">{{ entry.forwardPE }}</span>
+                                     </div>
+                                     <div class="flex flex-col"><span>Growth</span><span class="rounded px-1 border mt-0.5">{{ entry.growthEstimate }}%</span></div>
+                                     <div class="flex flex-col"><span>Div.Y</span><span class="rounded px-1 border mt-0.5">{{ entry.dividendYield }}%</span></div>
+                                   </div>
+                                 </div>
+
+                                 <!-- Raw History Data (Expandable) -->
+                                 <div v-if="expandedRawHistory.has(entry.id)" class="p-6 bg-gray-900 text-gray-300 border-t border-gray-800">
+                                   <div class="space-y-6">
+                                     <div v-for="(data, section) in entry.rawMetrics" :key="section">
+                                       <h4 class="text-white font-bold text-[9px] mb-2 uppercase bg-gray-800 px-1.5 py-0.5 rounded inline-block">{{ section }}</h4>
+                                       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-0.5">
+                                         <template v-for="(val, key) in data" :key="key">
+                                           <div v-if="val !== null && typeof val !== 'object'" class="flex justify-between text-[9px] border-b border-gray-800/50 pb-0.5">
+                                             <span class="text-gray-500">{{ key }}:</span>
+                                             <span class="font-mono text-blue-300">{{ val }}</span>
+                                           </div>
+                                           <div v-else-if="val && typeof val === 'object' && val.raw !== undefined" class="flex justify-between text-[9px] border-b border-gray-800/50 pb-0.5">
+                                             <span class="text-gray-500">{{ key }}:</span>
+                                             <span class="font-mono text-green-400">{{ val.raw }}</span>
+                                           </div>
+                                         </template>
+                                       </div>
+                                     </div>
+                                   </div>
+                                 </div>
                                </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">Int.Cov <InfoTooltip :content="tooltips.interestCoverage" /></span>
-                                 <span :class="getColorByValue(entry.interestCoverage, [8, 5000], [2, 8], [-5, 2])" class="rounded px-1 border mt-0.5">{{ entry.interestCoverage }}</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">D/EBITDA <InfoTooltip :content="tooltips.debtToEbitda" /></span>
-                                 <span :class="getColorByValue(entry.debtToEbitda, [0, 2], [2, 4], [4, 500])" class="rounded px-1 border mt-0.5">{{ entry.debtToEbitda }}</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">P/FCF <InfoTooltip :content="tooltips.priceToFcf" /></span>
-                                 <span :class="getColorByValue(entry.priceToFcf, [0, 10], [10, 20], [20, 500], [-100, -0.99])" class="rounded px-1 border mt-0.5">{{ entry.priceToFcf }}</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">ROIC <InfoTooltip :content="tooltips.roic" /></span>
-                                 <span :class="getColorByValue(entry.roic, [15, 500], [5, 15], [-500, 5])" class="rounded px-1 border mt-0.5">{{ entry.roic }}%</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">ROE <InfoTooltip :content="tooltips.roe" /></span>
-                                 <span :class="getColorByValue(entry.roe, [10, 1000], [3, 10], [-50, 3])" class="rounded px-1 border mt-0.5">{{ entry.roe }}%</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">ROA <InfoTooltip :content="tooltips.roa" /></span>
-                                 <span :class="getColorByValue(entry.roa, [7, 1000], [3, 7], [-50, 3])" class="rounded px-1 border mt-0.5">{{ entry.roa }}%</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">Margin <InfoTooltip :content="tooltips.profitMargin" /></span>
-                                 <span :class="getColorByValue(entry.profitMargin, [10, 500], [3, 10], [-50, 3])" class="rounded px-1 border mt-0.5">{{ entry.profitMargin }}%</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">PEG <InfoTooltip :content="tooltips.peg" /></span>
-                                 <span :class="getColorByValue(entry.peg, [-5, 1], [1, 1.5], [1.5, 500])" class="rounded px-1 border mt-0.5">{{ entry.peg }}</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">P/B <InfoTooltip :content="tooltips.pb" /></span>
-                                 <span :class="getColorByValue(entry.pb, [-5, 1], [1, 2], [2, 500])" class="rounded px-1 border mt-0.5">{{ entry.pb }}</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">EV/EBITDA <InfoTooltip :content="tooltips.evToEbitda" /></span>
-                                 <span :class="getColorByValue(entry.evToEbitda, [0, 5], [5, 10], [10, 30])" class="rounded px-1 border mt-0.5">{{ entry.evToEbitda }}</span>
-                               </div>
-                               <div class="flex flex-col">
-                                 <span class="flex items-center gap-1">PE (F) <InfoTooltip :content="tooltips.forwardPE" /></span>
-                                 <span class="rounded px-1 border mt-0.5">{{ entry.forwardPE }}</span>
-                               </div>
-                               <div class="flex flex-col"><span>Growth</span><span class="rounded px-1 border mt-0.5">{{ entry.growthEstimate }}%</span></div>
-                               <div class="flex flex-col"><span>Div.Y</span><span class="rounded px-1 border mt-0.5">{{ entry.dividendYield }}%</span></div>
                              </div>
-                        </div>
-                      </div>
                     </div>
                   </td>
                 </tr>
