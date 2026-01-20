@@ -65,5 +65,16 @@ export const dbService = {
       tx.store.delete(item.id);
     }
     await tx.done;
+  },
+
+  async toggleFavorite(ticker, isFavorite) {
+    const db = await this.init();
+    const items = await db.getAllFromIndex(STORE_NAME, 'by-ticker', ticker);
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    for (const item of items) {
+      item.isFavorite = isFavorite;
+      tx.store.put(item);
+    }
+    await tx.done;
   }
 };

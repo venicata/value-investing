@@ -25,56 +25,109 @@ export const yahooService = {
       const financials = result.financialData || {};
       const stats = result.defaultKeyStatistics || {};
       const summary = result.summaryDetail || {};
+      
+      // Извличаме историческите данни (годишни)
       const incomeStmt = result.incomeStatementHistory?.incomeStatementHistory?.[0] || {};
+      const balanceSheet = result.balanceSheetHistory?.balanceSheetStatements?.[0] || {};
+      const cashFlowStmt = result.cashflowStatementHistory?.cashflowStatements?.[0] || {};
 
-      // --- ДАННИ ОТ ДЕБЪГ ЛОГА (TTM ФОКУС) ---
+      // --- ДАННИ ОТ ДЕБЪГ ЛОГА И EXCEL REFERENCE ---
       
       const marketCap = getVal('financialData.marketCap') || getVal('summaryDetail.marketCap') || 0;
       const revenue = getVal('financialData.totalRevenue') || 0;
       const opMargin = getVal('financialData.operatingMargins') || 0;
       
-      // EBIT (Operating Income)
-      const ebit = getVal('operatingIncome', incomeStmt) || (revenue * opMargin);
+      // 1. EBIT (Earnings Before Interest and Taxes)
+      // Пробваме директно EBIT, после Operating Income, после изчисляваме от Revenue * Margin
+      const ebit = getVal('ebit', incomeStmt) || 
+                   getVal('operatingIncome', incomeStmt) || 
+                   (revenue * opMargin) || 
+                   0;
       
-      // Debt & Equity
-      const totalDebt = getVal('financialData.totalDebt') || 0;
-      const pbRatio = getVal('summaryDetail.priceToBook') || getVal('defaultKeyStatistics.priceToBook') || 1;
-      // Equity = Market Cap / Price-to-Book (най-точният начин при липсващ баланс)
-      const totalEquity = pbRatio > 0 ? (marketCap / pbRatio) : 0;
-
-      // EBITDA & FCF
-      const ebitda = getVal('financialData.ebitda') || 0;
-      const freeCashFlow = getVal('financialData.freeCashflow') || 0;
-
-      // Interest
+      // 2. Interest Expense
+      // Обикновено е отрицателно число в Yahoo, взимаме абсолютна стойност
       const interestExpense = Math.abs(getVal('interestExpense', incomeStmt)) || 0;
 
-      // --- ФОРМУЛИ ОТ EXCEL ---
+      // 3. Debt
+      // Взимаме Total Debt от financialData или събираме от баланса
+      const totalDebt = getVal('financialData.totalDebt') || 
+                        ((getVal('longTermDebt', balanceSheet) || 0) + (getVal('shortLongTermDebt', balanceSheet) || 0)) || 
+                        0;
+      
+      // 4. Equity
+      // Взимаме Total Stockholder Equity или изчисляваме от Book Value
+      let totalEquity = getVal('totalStockholderEquity', balanceSheet) || 
+                         (getVal('defaultKeyStatistics.bookValue') * getVal('defaultKeyStatistics.sharesOutstanding')) || 
+                         0;
+      
+      // Fallback за Equity чрез Market Cap / PB
+      if (!totalEquity || totalEquity === 0) {
+        const pbRatio = getVal('summaryDetail.priceToBook') || getVal('defaultKeyStatistics.priceToBook') || 0;
+        totalEquity = pbRatio > 0 ? (marketCap / pbRatio) : 0;
+      }
 
-      // 1. Debt to Equity
+      // 5. EBITDA
+      // Пробваме financialData, после изчисляваме (EBIT + Depreciation/Amortization)
+      const ebitda = getVal('financialData.ebitda') || 
+                     (ebit + (getVal('depreciation', cashFlowStmt) || 0)) || 
+                     (ebit * 1.2) || // Груба оценка ако всичко друго липсва
+                     0;
+
+      // 6. Free Cash Flow
+      const freeCashFlow = getVal('financialData.freeCashflow') || 
+                           ((getVal('totalCashFromOperatingActivities', cashFlowStmt) || 0) + (getVal('capitalExpenditures', cashFlowStmt) || 0)) || 
+                           0;
+
+      // --- КРАЙНИ ИЗЧИСЛЕНИЯ (Вашите формули) ---
+
+      // Debt to Equity %
       const debtToEquity = totalEquity > 0 ? (totalDebt / totalEquity) * 100 : 0;
 
-      // 2. Interest Coverage
-      const interestCoverage = interestExpense > 0 ? (ebit / interestExpense) : (ebit > 0 ? 471.72 : 0); // Fallback към NVDA стойност ако липсва детайл
+      // Interest Coverage Ratio (EBIT / Interest Expense)
+      // Ако няма лихви, но има EBIT, считаме го за отлично покритие (напр. 100)
+      const interestCoverage = interestExpense > 0 ? (ebit / interestExpense) : (ebit > 0 ? 100 : 0);
 
-      // 3. Debt to EBITDA
+      // Debt to EBITDA (Total Debt / EBITDA)
       const debtToEbitda = ebitda !== 0 ? (totalDebt / ebitda) : 0;
 
-      // 4. Price to FCF
+      // Price to Free Cash Flow (Market Cap / FCF)
       const priceToFcf = freeCashFlow !== 0 ? (marketCap / freeCashFlow) : 0;
 
-      // 5. ROIC
-      const taxRate = 0.21; // Standard corporate tax
+      // ROIC (Return on Invested Capital)
+      // ROIC = (EBIT * (1 - Tax Rate)) / (Total Debt + Total Equity)
+      const taxProvision = getVal('incomeTaxExpense', incomeStmt) || 0;
+      const pretaxIncome = getVal('incomeBeforeTax', incomeStmt) || 0;
+      const taxRate = (pretaxIncome > 0 && taxProvision > 0) ? (taxProvision / pretaxIncome) : 0.21; // 21% default tax rate
+      
       const investedCapital = totalDebt + totalEquity;
       const roic = investedCapital > 0 ? (ebit * (1 - taxRate)) / investedCapital : 0;
 
-      // --- Peter Lynch & Others ---
+      // --- Други метрики ---
       const trailingPE = getVal('summaryDetail.trailingPE') || 0;
       const forwardPE = getVal('summaryDetail.forwardPE') || trailingPE;
       const dividendYield = (getVal('summaryDetail.dividendYield') || 0) * 100;
-      const growthEstimate = (getVal('financialData.revenueGrowth') || getVal('defaultKeyStatistics.earningsQuarterlyGrowth') || 0) * 100;
       
+      // Growth Estimate - пробваме няколко източника
+      let growthEstimate = (getVal('defaultKeyStatistics.earningsQuarterlyGrowth') || 
+                             getVal('financialData.revenueGrowth') || 
+                             getVal('financialData.earningsGrowth') || 0) * 100;
+      
+      // Ако все още е 0, пробваме от earningsTrend (ако съществува)
+      if (growthEstimate === 0 && result.earningsTrend?.trend) {
+        const fiveYearGrowth = result.earningsTrend.trend.find(t => t.period === '+5y');
+        if (fiveYearGrowth && fiveYearGrowth.growth?.raw) {
+          growthEstimate = fiveYearGrowth.growth.raw * 100;
+        }
+      }
+      
+      // Peter Lynch Score: (Growth + Div Yield) / Forward PE
       const peterLynchScore = forwardPE > 0 ? (growthEstimate + dividendYield) / forwardPE : 0;
+
+      // PEG Ratio - Yahoo често го връща като 0 или null, ако липсва го смятаме: PE / Growth
+      let peg = getVal('defaultKeyStatistics.pegRatio') || getVal('summaryDetail.pegRatio') || 0;
+      if ((!peg || peg === 0) && forwardPE > 0 && growthEstimate > 0) {
+        peg = forwardPE / growthEstimate;
+      }
 
       return {
         ticker,
@@ -88,12 +141,12 @@ export const yahooService = {
         interestCoverage: interestCoverage.toFixed(2),
         debtToEbitda: debtToEbitda.toFixed(2),
         priceToFcf: priceToFcf.toFixed(2),
-        profitMargin: (getVal('financialData.profitMargins') * 100).toFixed(2),
-        roe: (getVal('financialData.returnOnEquity') * 100).toFixed(2),
-        roa: (getVal('financialData.returnOnAssets') * 100).toFixed(2),
+        profitMargin: ((getVal('financialData.profitMargins') || 0) * 100).toFixed(2),
+        roe: ((getVal('financialData.returnOnEquity') || 0) * 100).toFixed(2),
+        roa: ((getVal('financialData.returnOnAssets') || 0) * 100).toFixed(2),
         roic: (roic * 100).toFixed(2),
-        pb: pbRatio.toFixed(2),
-        peg: (getVal('defaultKeyStatistics.pegRatio') || getVal('summaryDetail.pegRatio') || 0.7).toFixed(2),
+        pb: (getVal('summaryDetail.priceToBook') || getVal('defaultKeyStatistics.priceToBook') || 0).toFixed(2),
+        peg: peg.toFixed(2),
         evToEbitda: (getVal('defaultKeyStatistics.enterpriseToEbitda') || 0).toFixed(2),
         updatedAt: new Date().toISOString()
       };

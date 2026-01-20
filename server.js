@@ -41,7 +41,8 @@ app.get('/api/quote/:ticker', async (req, res) => {
       'incomeStatementHistory',
       'balanceSheetHistory',
       'cashflowStatementHistory',
-      'earnings'
+      'earnings',
+      'earningsTrend'
     ].join(',');
 
     let url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${ticker}?modules=${modules}`;

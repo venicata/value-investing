@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
-import { Search, Trash2, RefreshCw, PlusCircle, Settings, X, ChevronDown, ChevronRight, BarChart3, History } from 'lucide-vue-next';
+import { Search, Trash2, RefreshCw, PlusCircle, Settings, X, ChevronDown, ChevronRight, BarChart3, History, Star } from 'lucide-vue-next';
 import { yahooService } from './services/yahooService';
 import { dbService } from './services/dbService';
 import { getColorByValue } from './utils/colors';
@@ -17,7 +17,14 @@ const historyData = ref({});
 const error = ref('');
 
 const sortedStocks = computed(() => {
-  return [...savedStocks.value].sort((a, b) => parseFloat(b.peterLynchScore) - parseFloat(a.peterLynchScore));
+  return [...savedStocks.value].sort((a, b) => {
+    // 1. Първо сортираме по Любими (true първо)
+    if (a.isFavorite && !b.isFavorite) return -1;
+    if (!a.isFavorite && b.isFavorite) return 1;
+    
+    // 2. След това по Peter Lynch Score
+    return parseFloat(b.peterLynchScore) - parseFloat(a.peterLynchScore);
+  });
 });
 
 const saveSettings = () => {
@@ -42,7 +49,15 @@ const fetchStock = async () => {
 
 const saveCurrentStock = async () => {
   if (!currentStock.value) return;
-  await dbService.saveStock({ ...currentStock.value });
+  
+  // Проверяваме дали вече имаме този тикер в любими, за да запазим статуса
+  const existing = savedStocks.value.find(s => s.ticker === currentStock.value.ticker);
+  const stockToSave = { 
+    ...currentStock.value, 
+    isFavorite: existing ? existing.isFavorite : false 
+  };
+  
+  await dbService.saveStock(stockToSave);
   await loadSavedStocks();
   currentStock.value = null;
   ticker.value = '';
@@ -59,6 +74,12 @@ const deleteTicker = async (ticker) => {
   }
 };
 
+const toggleFavorite = async (stock) => {
+  const newStatus = !stock.isFavorite;
+  await dbService.toggleFavorite(stock.ticker, newStatus);
+  await loadSavedStocks();
+};
+
 const toggleExpand = async (ticker) => {
   if (expandedTickers.value.has(ticker)) {
     expandedTickers.value.delete(ticker);
@@ -72,7 +93,15 @@ const refreshStock = async (t) => {
   loading.value = true;
   try {
     const data = await yahooService.fetchStockData(t, yahooCookie.value);
-    await dbService.saveStock({ ...data });
+    
+    // Запазваме статуса "Любими" при рефреш
+    const existing = savedStocks.value.find(s => s.ticker === t);
+    const stockToSave = { 
+      ...data, 
+      isFavorite: existing ? existing.isFavorite : false 
+    };
+    
+    await dbService.saveStock(stockToSave);
     await loadSavedStocks();
     if (expandedTickers.value.has(t)) {
       historyData.value[t] = await dbService.getHistoryForTicker(t);
@@ -97,6 +126,9 @@ onMounted(loadSavedStocks);
             Value Investing Pro
           </h1>
           <p class="text-gray-600">Advanced analyzer based on Peter Lynch criteria</p>
+          <p class="text-[10px] font-bold text-blue-500 mt-1 uppercase tracking-widest bg-blue-50 px-2 py-1 rounded inline-block">
+            Formula: (Future Growth + Div Yield) / Forward P/E
+          </p>
         </div>
         <button @click="showSettings = !showSettings" class="p-2 text-gray-500 hover:text-blue-600 transition-colors bg-white rounded-full shadow-sm border border-gray-100">
           <Settings class="w-6 h-6" />
@@ -142,7 +174,7 @@ onMounted(loadSavedStocks);
           <div class="flex items-center gap-6">
             <div>
               <h2 class="text-3xl font-black text-gray-900 leading-none">{{ currentStock.ticker }}</h2>
-              <p class="text-xs text-gray-400 mt-1 uppercase font-bold tracking-widest">{{ new Date(currentStock.updatedAt).toLocaleString() }}</p>
+              <p class="text-xs text-gray-400 mt-1 uppercase font-bold tracking-widest">Fetched: {{ new Date(currentStock.updatedAt).toLocaleString() }}</p>
             </div>
             <div class="h-12 w-[1px] bg-gray-200"></div>
             <div class="flex flex-col">
@@ -193,8 +225,8 @@ onMounted(loadSavedStocks);
         <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50">
           <h2 class="text-xl font-black text-gray-800 uppercase tracking-tight">Saved Portfolio</h2>
           <div class="flex items-center gap-2 text-xs font-bold text-gray-400 bg-white px-3 py-1 rounded-full border border-gray-200">
-            <History class="w-3 h-3" />
-            Sorted by Lynch Score
+            <Star class="w-3 h-3 text-yellow-400 fill-yellow-400" />
+            Sorted by Favorites & Lynch Score
           </div>
         </div>
         <div class="overflow-x-auto">
@@ -216,7 +248,10 @@ onMounted(loadSavedStocks);
                 <tr class="hover:bg-blue-50/30 transition-colors group cursor-pointer" @click="toggleExpand(stock.ticker)">
                   <td class="px-6 py-4">
                     <div class="flex items-center gap-3">
-                      <div class="p-1 rounded bg-gray-100 group-hover:bg-blue-100 transition-colors">
+                      <button @click.stop="toggleFavorite(stock)" class="focus:outline-none transition-transform hover:scale-110">
+                        <Star :class="['w-5 h-5', stock.isFavorite ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300 hover:text-yellow-200']" />
+                      </button>
+                      <div class="p-1 rounded bg-gray-100 group-hover:bg-blue-100 transition-colors ml-1">
                         <ChevronRight v-if="!expandedTickers.has(stock.ticker)" class="w-4 h-4 text-gray-400" />
                         <ChevronDown v-else class="w-4 h-4 text-blue-600" />
                       </div>
@@ -270,8 +305,11 @@ onMounted(loadSavedStocks);
                             <div class="flex flex-col"><span>P/FCF</span><span :class="getColorByValue(entry.priceToFcf, [0, 10], [10, 20], [20, 500], [-100, -0.99])" class="rounded px-1 border mt-0.5">{{ entry.priceToFcf }}</span></div>
                             <div class="flex flex-col"><span>ROIC</span><span :class="getColorByValue(entry.roic, [15, 500], [5, 15], [-500, 5])" class="rounded px-1 border mt-0.5">{{ entry.roic }}%</span></div>
                             <div class="flex flex-col"><span>PE (F)</span><span class="mt-0.5">{{ entry.forwardPE }}</span></div>
-                            <div class="flex flex-col"><span>ROE</span><span class="mt-0.5">{{ entry.roe }}%</span></div>
                             <div class="flex flex-col"><span>Growth</span><span class="mt-0.5">{{ entry.growthEstimate }}%</span></div>
+                            <div class="flex flex-col"><span>Div.Y</span><span class="mt-0.5">{{ entry.dividendYield }}%</span></div>
+                            <div class="flex flex-col"><span>ROE</span><span class="mt-0.5">{{ entry.roe }}%</span></div>
+                            <div class="flex flex-col"><span>Margin</span><span class="mt-0.5">{{ entry.profitMargin }}%</span></div>
+                            <div class="flex flex-col"><span>PEG</span><span class="mt-0.5">{{ entry.peg }}</span></div>
                           </div>
                         </div>
                       </div>
