@@ -76,5 +76,16 @@ export const dbService = {
       tx.store.put(item);
     }
     await tx.done;
+  },
+
+  async saveNote(ticker, note) {
+    const db = await this.init();
+    const items = await db.getAllFromIndex(STORE_NAME, 'by-ticker', ticker);
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    for (const item of items) {
+      item.note = note;
+      tx.store.put(item);
+    }
+    await tx.done;
   }
 };

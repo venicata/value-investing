@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
-import { Search, Trash2, RefreshCw, PlusCircle, Settings, X, ChevronDown, ChevronRight, BarChart3, History, Star } from 'lucide-vue-next';
+import { Search, Trash2, RefreshCw, PlusCircle, Settings, X, ChevronDown, ChevronRight, BarChart3, History, Star, FileText, Save } from 'lucide-vue-next';
 import { yahooService } from './services/yahooService';
 import { dbService } from './services/dbService';
 import { getColorByValue } from './utils/colors';
@@ -21,6 +21,7 @@ const savedStocks = ref([]);
 const expandedTickers = ref(new Set());
 const historyData = ref({});
 const expandedRawHistory = ref(new Set());
+const stockNotes = ref({});
 const error = ref('');
 
 const toggleRawHistory = (id) => {
@@ -110,7 +111,8 @@ const saveCurrentStock = async (clearView = true) => {
   const existing = savedStocks.value.find(s => s.ticker === currentStock.value.ticker);
   const stockToSave = { 
     ...currentStock.value, 
-    isFavorite: existing ? existing.isFavorite : false 
+    isFavorite: existing ? existing.isFavorite : false,
+    note: existing ? existing.note : ''
   };
   
   await dbService.saveStock(stockToSave);
@@ -145,7 +147,19 @@ const toggleExpand = async (ticker) => {
   } else {
     expandedTickers.value.add(ticker);
     historyData.value[ticker] = await dbService.getHistoryForTicker(ticker);
+    // Initialize note from the latest saved stock data
+    const savedStock = savedStocks.value.find(s => s.ticker === ticker);
+    if (savedStock) {
+      stockNotes.value[ticker] = savedStock.note || '';
+    }
   }
+};
+
+const saveNote = async (ticker) => {
+  const note = stockNotes.value[ticker];
+  await dbService.saveNote(ticker, note);
+  await loadSavedStocks(); // Refresh to update local state
+  // Optional: Show success feedback
 };
 
 const refreshStock = async (t) => {
@@ -157,7 +171,8 @@ const refreshStock = async (t) => {
     const existing = savedStocks.value.find(s => s.ticker === t);
     const stockToSave = { 
       ...data, 
-      isFavorite: existing ? existing.isFavorite : false 
+      isFavorite: existing ? existing.isFavorite : false,
+      note: existing ? existing.note : ''
     };
     
     await dbService.saveStock(stockToSave);
@@ -259,7 +274,7 @@ onMounted(loadSavedStocks);
                <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gradient-to-r from-blue-50 to-white rounded-t-xl">
                  <div class="flex items-center gap-6">
                    <div class="flex items-center gap-2">
-                     <div>
+  <div>
                        <h2 class="text-3xl font-black text-gray-900 leading-none">{{ currentStock.ticker }}</h2>
                        <p class="text-xs text-gray-400 mt-1 uppercase font-bold tracking-widest">Fetched: {{ new Date(currentStock.updatedAt).toLocaleString() }}</p>
                      </div>
@@ -344,42 +359,56 @@ onMounted(loadSavedStocks);
              <!-- Portfolio Table -->
              <div class="bg-white rounded-xl shadow-xl border border-gray-100">
                <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50 rounded-t-xl">
-          <h2 class="text-xl font-black text-gray-800 uppercase tracking-tight">Saved Portfolio</h2>
-          <div class="flex items-center gap-2 text-xs font-bold text-gray-400 bg-white px-3 py-1 rounded-full border border-gray-200">
-            <Star class="w-3 h-3 text-yellow-400 fill-yellow-400" />
-            Sorted by Favorites & Lynch Score
-          </div>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
-                    <thead>
-                      <tr class="bg-white text-gray-400 text-[10px] uppercase font-black tracking-widest border-b border-gray-100">
-                        <th class="px-6 py-5">Ticker</th>
-                        <th class="px-6 py-5">Lynch Score <InfoTooltip :content="tooltips.peterLynch" /></th>
-                        <th class="px-6 py-5">D/E <InfoTooltip :content="tooltips.debtToEquity" /></th>
-                        <th class="px-6 py-5">Int. Cov. <InfoTooltip :content="tooltips.interestCoverage" /></th>
-                        <th class="px-6 py-5">D/EBITDA <InfoTooltip :content="tooltips.debtToEbitda" /></th>
-                        <th class="px-6 py-5">P/FCF <InfoTooltip :content="tooltips.priceToFcf" /></th>
-                        <th class="px-6 py-5">ROIC <InfoTooltip :content="tooltips.roic" /></th>
-                        <th class="px-6 py-5 text-right">Actions</th>
-                      </tr>
-                    </thead>
-            <tbody class="divide-y divide-gray-50">
-              <template v-for="stock in sortedStocks" :key="stock.ticker">
-                <tr class="hover:bg-blue-50/30 transition-colors group cursor-pointer" @click="toggleExpand(stock.ticker)">
-                  <td class="px-6 py-4">
-                    <div class="flex items-center gap-3">
-                      <button @click.stop="toggleFavorite(stock)" class="focus:outline-none transition-transform hover:scale-110">
-                        <Star :class="['w-5 h-5', stock.isFavorite ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300 hover:text-yellow-200']" />
-                      </button>
-                      <div class="p-1 rounded bg-gray-100 group-hover:bg-blue-100 transition-colors ml-1">
-                        <ChevronRight v-if="!expandedTickers.has(stock.ticker)" class="w-4 h-4 text-gray-400" />
-                        <ChevronDown v-else class="w-4 h-4 text-blue-600" />
-                      </div>
-                      <span class="font-black text-blue-700 text-lg">{{ stock.ticker }}</span>
-                    </div>
-                  </td>
-                  <td class="px-6 py-4">
+                 <h2 class="text-xl font-black text-gray-800 uppercase tracking-tight">Saved Portfolio</h2>
+                 <div class="flex items-center gap-2 text-xs font-bold text-gray-400 bg-white px-3 py-1 rounded-full border border-gray-200">
+                   <Star class="w-3 h-3 text-yellow-400 fill-yellow-400" />
+                   Sorted by Favorites & Lynch Score
+                 </div>
+               </div>
+              <div class="overflow-x-auto md:overflow-visible pb-32 md:pb-0">
+                <table class="w-full text-left border-collapse min-w-[900px]">
+                  <thead>
+                    <tr class="bg-white text-gray-400 text-[10px] uppercase font-black tracking-widest border-b border-gray-100">
+                      <th class="px-6 py-5 sticky left-0 bg-white z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">Ticker</th>
+                      <th class="px-6 py-5 whitespace-nowrap">Lynch Score <InfoTooltip :content="tooltips.peterLynch" placement="bottom" /></th>
+                      <th class="px-6 py-5 whitespace-nowrap">D/E <InfoTooltip :content="tooltips.debtToEquity" placement="bottom" /></th>
+                      <th class="px-6 py-5 whitespace-nowrap">Int. Cov. <InfoTooltip :content="tooltips.interestCoverage" placement="bottom" /></th>
+                      <th class="px-6 py-5 whitespace-nowrap">D/EBITDA <InfoTooltip :content="tooltips.debtToEbitda" placement="bottom" /></th>
+                      <th class="px-6 py-5 whitespace-nowrap">P/FCF <InfoTooltip :content="tooltips.priceToFcf" placement="bottom" /></th>
+                      <th class="px-6 py-5 whitespace-nowrap">ROIC <InfoTooltip :content="tooltips.roic" placement="bottom" /></th>
+                      <th class="px-6 py-5 text-right whitespace-nowrap">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-50">
+                    <template v-for="stock in sortedStocks" :key="stock.ticker">
+                      <tr class="hover:bg-blue-50/30 transition-colors group cursor-pointer" @click="toggleExpand(stock.ticker)">
+                        <td class="px-6 py-4 sticky left-0 bg-white group-hover:bg-blue-50/30 transition-colors z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
+                          <div class="flex flex-col gap-1">
+                            <div class="flex items-center gap-3">
+                              <button @click.stop="toggleFavorite(stock)" class="focus:outline-none transition-transform hover:scale-110">
+                                <Star :class="['w-5 h-5', stock.isFavorite ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300 hover:text-yellow-200']" />
+                              </button>
+                              <div class="p-1 rounded bg-gray-100 group-hover:bg-blue-100 transition-colors ml-1">
+                                <ChevronRight v-if="!expandedTickers.has(stock.ticker)" class="w-4 h-4 text-gray-400" />
+                                <ChevronDown v-else class="w-4 h-4 text-blue-600" />
+                              </div>
+                              <span class="font-black text-blue-700 text-lg">{{ stock.ticker }}</span>
+                            </div>
+                            <!-- Minimized Note Preview -->
+                            <div v-if="stock.note" class="relative group flex items-center gap-1.5 pl-11 text-[11px] text-gray-500 max-w-[200px] cursor-help">
+                              <FileText class="w-3 h-3 text-yellow-500 flex-shrink-0" />
+                              <span class="truncate italic">{{ stock.note }}</span>
+                              
+                              <!-- Note Tooltip (Right Side) -->
+                              <div class="absolute left-full top-1/2 -translate-y-1/2 ml-3 w-64 p-3 bg-gray-900 text-white text-[11px] rounded-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-[9999] shadow-2xl pointer-events-none border border-gray-700 whitespace-normal italic text-left">
+                                {{ stock.note }}
+                                <!-- Arrow pointing left -->
+                                <div class="absolute right-full top-1/2 -translate-y-1/2 border-8 border-transparent border-r-gray-900"></div>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap">
                     <span class="font-black text-xl text-gray-900">{{ stock.peterLynchScore }}</span>
                   </td>
                   <td class="px-6 py-4">
@@ -408,14 +437,38 @@ onMounted(loadSavedStocks);
                 <!-- Full History Expanded View -->
                 <tr v-if="expandedTickers.has(stock.ticker)">
                   <td colspan="8" class="p-0">
-                    <div class="bg-gray-50/50 p-6 border-y border-gray-100">
-                      <div class="flex items-center gap-2 mb-4">
-                        <History class="w-4 h-4 text-gray-400" />
-                        <h4 class="text-xs font-black text-gray-500 uppercase tracking-widest">Full History Records</h4>
+                    <div class="bg-gray-50/50 border-y border-gray-100">
+                      
+                      <!-- Investment Notes Section -->
+                      <div class="p-6 border-b border-gray-100 bg-yellow-50/30">
+                        <div class="flex items-center gap-2 mb-3">
+                          <FileText class="w-4 h-4 text-yellow-600" />
+                          <h4 class="text-xs font-black text-yellow-700 uppercase tracking-widest">Investment Thesis & Notes</h4>
+                        </div>
+                        <div class="relative">
+                          <textarea 
+                            v-model="stockNotes[stock.ticker]"
+                            placeholder="Write your investment thesis, key risks, or important reminders here..."
+                            class="w-full p-4 rounded-xl border border-yellow-200 bg-white focus:ring-2 focus:ring-yellow-400 focus:border-yellow-400 outline-none text-sm text-gray-700 min-h-[100px] shadow-sm resize-y"
+                          ></textarea>
+                          <button 
+                            @click="saveNote(stock.ticker)" 
+                            class="absolute bottom-3 right-3 flex items-center gap-1.5 px-3 py-1.5 bg-yellow-100 text-yellow-800 text-xs font-bold rounded-lg hover:bg-yellow-200 transition-colors border border-yellow-200"
+                          >
+                            <Save class="w-3.5 h-3.5" />
+                            Save Note
+                          </button>
+                        </div>
                       </div>
-                             <div class="grid grid-cols-1 gap-2">
-                               <div v-for="entry in historyData[stock.ticker]" :key="entry.id" class="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden hover:border-blue-200 transition-all">
-                                 <div class="p-4 flex flex-wrap gap-y-4 items-center justify-between">
+
+                      <div class="p-6">
+                        <div class="flex items-center gap-2 mb-4">
+                          <History class="w-4 h-4 text-gray-400" />
+                          <h4 class="text-xs font-black text-gray-500 uppercase tracking-widest">Full History Records</h4>
+                        </div>
+                              <div class="grid grid-cols-1 gap-2">
+                                <div v-for="entry in historyData[stock.ticker]" :key="entry.id" class="relative z-10 bg-white rounded-xl border border-gray-100 shadow-sm hover:border-blue-200 transition-all hover:z-20">
+                                  <div class="p-4 flex flex-wrap gap-y-4 items-center justify-between">
                                    <div class="flex items-center gap-4">
                                      <div class="w-full md:w-auto">
                                        <span class="text-[10px] font-black text-gray-400 block uppercase mb-1">{{ new Date(entry.updatedAt).toLocaleString() }}</span>
@@ -480,9 +533,9 @@ onMounted(loadSavedStocks);
                                    </div>
                                  </div>
 
-                                 <!-- Raw History Data (Expandable) -->
-                                 <div v-if="expandedRawHistory.has(entry.id)" class="p-6 bg-gray-900 text-gray-300 border-t border-gray-800">
-                                   <div class="space-y-6">
+                                  <!-- Raw History Data (Expandable) -->
+                                  <div v-if="expandedRawHistory.has(entry.id)" class="p-6 bg-gray-900 text-gray-300 border-t border-gray-800 rounded-b-xl">
+                                    <div class="space-y-6">
                                      <div v-for="(data, section) in entry.rawMetrics" :key="section">
                                        <h4 class="text-white font-bold text-[9px] mb-2 uppercase bg-gray-800 px-1.5 py-0.5 rounded inline-block">{{ section }}</h4>
                                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-0.5">
@@ -501,7 +554,8 @@ onMounted(loadSavedStocks);
                                    </div>
                                  </div>
                                </div>
-                             </div>
+                              </div>
+                            </div>
                     </div>
                   </td>
                 </tr>
