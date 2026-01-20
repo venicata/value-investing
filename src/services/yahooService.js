@@ -41,33 +41,27 @@ export const yahooService = {
       const revenue = getVal('financialData.totalRevenue') || 0;
       const opMargin = getVal('financialData.operatingMargins') || 0;
       
-      // 1. EBIT (Earnings Before Interest and Taxes)
-      const ebit = getVal('ebit', incomeStmt) || 
-                   getVal('ebit', incomeStmtQ) ||
-                   getVal('operatingIncome', incomeStmt) || 
-                   getVal('operatingIncome', incomeStmtQ) ||
-                   (revenue * opMargin) || 
-                   0;
-      
-      // 2. Interest Expense
-      // Търсим динамично всяко поле, което съдържа "interest" и "expense", за по-голяма гъвкавост
-      const findInterest = (obj) => {
-        if (!obj || Object.keys(obj).length === 0) return 0;
-        const keys = Object.keys(obj);
-        // Първо търсим точно съвпадение за разход
-        const expenseKey = keys.find(k => k.toLowerCase().includes('interest') && k.toLowerCase().includes('expense'));
-        if (expenseKey) return getVal(expenseKey, obj);
-        // Ако няма, търсим каквото и да е поле с "interest" (може да е нетно)
-        const anyInterestKey = keys.find(k => k.toLowerCase().includes('interest'));
-        if (anyInterestKey) return getVal(anyInterestKey, obj);
+      // Помощна функция за намиране на първата не-нулева стойност в списък от ключове
+      const getFirstValid = (keys, objs) => {
+        for (const obj of objs) {
+          for (const key of keys) {
+            const val = getVal(key, obj);
+            if (val !== null && val !== 0) return val;
+          }
+        }
         return 0;
       };
 
-      const interestExpense = Math.abs(
-        findInterest(incomeStmt) || 
-        findInterest(incomeStmtQ) || 
-        0
-      );
+      // 1. EBIT, EBITDA, Operating Income, Pretax Income, Tax Provision
+      // Използваме по-агресивни fallbacks, за да не са 0
+      const operatingIncome = getFirstValid(['operatingIncome', 'ebit'], [incomeStmt, incomeStmtQ]) || (revenue * opMargin) || 0;
+      const ebit = getFirstValid(['ebit', 'operatingIncome'], [incomeStmt, incomeStmtQ]) || operatingIncome;
+      const ebitda = getFirstValid(['ebitda'], [incomeStmt, incomeStmtQ]) || getVal('financialData.ebitda') || (ebit * 1.15) || 0;
+      const pretaxIncome = getFirstValid(['incomeBeforeTax', 'pretaxIncome'], [incomeStmt, incomeStmtQ]);
+      const taxProvision = getFirstValid(['incomeTaxExpense', 'taxProvision', 'taxExpense'], [incomeStmt, incomeStmtQ]);
+      
+      // 2. Interest Expense
+      const interestExpense = Math.abs(getFirstValid(['interestExpense', 'interestExpenseNonOperating'], [incomeStmt, incomeStmtQ]));
 
       // 3. Debt
       const totalDebt = getVal('financialData.totalDebt') || 
@@ -87,13 +81,7 @@ export const yahooService = {
         totalEquity = pbRatio > 0 ? (marketCap / pbRatio) : 0;
       }
 
-      // 5. EBITDA
-      const ebitda = getVal('financialData.ebitda') || 
-                     (ebit + (getVal('depreciation', cashFlowStmt) || getVal('depreciation', cashFlowStmtQ) || 0)) || 
-                     (ebit * 1.2) || 
-                     0;
-
-      // 6. Free Cash Flow
+      // 5. Free Cash Flow
       const freeCashFlow = getVal('financialData.freeCashflow') || 
                            ((getVal('totalCashFromOperatingActivities', cashFlowStmt) || getVal('totalCashFromOperatingActivities', cashFlowStmtQ) || 0) + 
                             (getVal('capitalExpenditures', cashFlowStmt) || getVal('capitalExpenditures', cashFlowStmtQ) || 0)) || 
@@ -105,7 +93,6 @@ export const yahooService = {
       const debtToEquity = totalEquity > 0 ? (totalDebt / totalEquity) * 100 : 0;
 
       // Interest Coverage Ratio (EBIT / Interest Expense)
-      // Ако няма лихви, но има EBIT, считаме го за отлично покритие (напр. 100)
       const interestCoverage = interestExpense > 0 ? (ebit / interestExpense) : (ebit > 0 ? 100 : 0);
 
       // Debt to EBITDA (Total Debt / EBITDA)
@@ -114,37 +101,39 @@ export const yahooService = {
       // Price to Free Cash Flow (Market Cap / FCF)
       const priceToFcf = freeCashFlow !== 0 ? (marketCap / freeCashFlow) : 0;
 
-      // ROIC (Return on Invested Capital)
-      // ROIC = (EBIT * (1 - Tax Rate)) / (Total Debt + Total Equity)
-      const taxProvision = getVal('incomeTaxExpense', incomeStmt) || 0;
-      const pretaxIncome = getVal('incomeBeforeTax', incomeStmt) || 0;
-      const taxRate = (pretaxIncome > 0 && taxProvision > 0) ? (taxProvision / pretaxIncome) : 0.21; // 21% default tax rate
-      
+      // ROIC (Return on Invested Capital) - по вашата формула
+      // ROIC = (operatingIncome * (1 - Tax Rate)) / (Total Debt + Total Equity)
+      const taxRate = (pretaxIncome > 0 && taxProvision > 0) ? (taxProvision / pretaxIncome) : 0.21;
       const investedCapital = totalDebt + totalEquity;
-      const roic = investedCapital > 0 ? (ebit * (1 - taxRate)) / investedCapital : 0;
+      const roic = investedCapital > 0 ? (operatingIncome * (1 - taxRate)) / investedCapital : 0;
 
       // --- Други метрики ---
       const trailingPE = getVal('summaryDetail.trailingPE') || 0;
       const forwardPE = getVal('summaryDetail.forwardPE') || trailingPE;
       const dividendYield = (getVal('summaryDetail.dividendYield') || 0) * 100;
       
-      // Growth Estimate - пробваме няколко източника
-      let growthEstimate = (getVal('defaultKeyStatistics.earningsQuarterlyGrowth') || 
-                             getVal('financialData.revenueGrowth') || 
-                             getVal('financialData.earningsGrowth') || 0) * 100;
+      // Growth Estimate - приоритетно търсим 5-годишната прогноза (5y Expected), тъй като тя е най-важна за PEG и Peter Lynch
+      let growthEstimate = 0;
       
-      // Ако все още е 0, пробваме от earningsTrend (ако съществува)
-      if (growthEstimate === 0 && result.earningsTrend?.trend) {
+      if (result.earningsTrend?.trend) {
         const fiveYearGrowth = result.earningsTrend.trend.find(t => t.period === '+5y');
         if (fiveYearGrowth && fiveYearGrowth.growth?.raw) {
           growthEstimate = fiveYearGrowth.growth.raw * 100;
         }
+      }
+
+      // Ако няма 5-годишна прогноза, пробваме други източници като fallback
+      if (growthEstimate === 0) {
+        growthEstimate = (getVal('defaultKeyStatistics.earningsQuarterlyGrowth') || 
+                          getVal('financialData.revenueGrowth') || 
+                          getVal('financialData.earningsGrowth') || 0) * 100;
       }
       
       // Peter Lynch Score: (Growth + Div Yield) / Forward PE
       const peterLynchScore = forwardPE > 0 ? (growthEstimate + dividendYield) / forwardPE : 0;
 
       // PEG Ratio - Yahoo често го връща като 0 или null, ако липсва го смятаме: PE / Growth
+      // Yahoo's defaultKeyStatistics.pegRatio е точно "5yr expected"
       let peg = getVal('defaultKeyStatistics.pegRatio') || getVal('summaryDetail.pegRatio') || 0;
       if ((!peg || peg === 0) && forwardPE > 0 && growthEstimate > 0) {
         peg = forwardPE / growthEstimate;
@@ -156,8 +145,11 @@ export const yahooService = {
         stats: stats,
         financials: financials,
         incomeStatement: incomeStmt,
+        incomeStatementQuarterly: incomeStmtQ,
         balanceSheet: balanceSheet,
-        cashFlow: cashFlowStmt
+        balanceSheetQuarterly: balanceSheetQ,
+        cashFlow: cashFlowStmt,
+        cashFlowQuarterly: cashFlowStmtQ
       };
 
       return {
