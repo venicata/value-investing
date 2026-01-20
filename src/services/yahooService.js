@@ -53,15 +53,55 @@ export const yahooService = {
       };
 
       // 1. EBIT, EBITDA, Operating Income, Pretax Income, Tax Provision
-      // Използваме по-агресивни fallbacks, за да не са 0
-      const operatingIncome = getFirstValid(['operatingIncome', 'ebit'], [incomeStmt, incomeStmtQ]) || (revenue * opMargin) || 0;
-      const ebit = getFirstValid(['ebit', 'operatingIncome'], [incomeStmt, incomeStmtQ]) || operatingIncome;
-      const ebitda = getFirstValid(['ebitda'], [incomeStmt, incomeStmtQ]) || getVal('financialData.ebitda') || (ebit * 1.15) || 0;
-      const pretaxIncome = getFirstValid(['incomeBeforeTax', 'pretaxIncome'], [incomeStmt, incomeStmtQ]);
+      // Взимаме базовите данни за TTM (Trailing Twelve Months) за по-сигурни изчисления
+      const revenueTTM = getVal('financialData.totalRevenue') || 0;
+      const opMarginTTM = getVal('financialData.operatingMargins') || 0;
+      const ebitdaTTM = getVal('financialData.ebitda') || 0;
+
+      // ИЗЧИСЛЯВАМЕ EBIT (чрез няколко източника за избягване на 0)
+      const ebit = getFirstValid(['ebit', 'operatingIncome'], [incomeStmt, incomeStmtQ]) || 
+                   (revenueTTM * opMarginTTM) || 
+                   ebitdaTTM || 
+                   0;
+
+      const operatingIncome = getFirstValid(['operatingIncome', 'ebit'], [incomeStmt, incomeStmtQ]) || 
+                              ebit;
+
+      const ebitda = getFirstValid(['ebitda'], [incomeStmt, incomeStmtQ]) || 
+                     ebitdaTTM || 
+                     (ebit * 1.15) || 0;
+
+      const pretaxIncome = getFirstValid(['incomeBeforeTax', 'pretaxIncome'], [incomeStmt, incomeStmtQ]) || 
+                           ebit;
+
       const taxProvision = getFirstValid(['incomeTaxExpense', 'taxProvision', 'taxExpense'], [incomeStmt, incomeStmtQ]);
       
       // 2. Interest Expense
-      const interestExpense = Math.abs(getFirstValid(['interestExpense', 'interestExpenseNonOperating'], [incomeStmt, incomeStmtQ]));
+      // Опитваме се да намерим Interest Expense от няколко източника, включително новия TimeSeries fallback
+      let interestExpense = Math.abs(
+        getFirstValid(['interestExpense', 'interestExpenseNonOperating'], [incomeStmt, incomeStmtQ]) || 
+        getVal('financialData.interestExpense') || 
+        0
+      );
+
+      // Ако основното API връща 0, проверяваме TimeSeries override данните (ако ги има)
+      if (interestExpense === 0 && result.customOverrides?.timeSeries) {
+        const tsData = result.customOverrides.timeSeries;
+        
+        // Търсим annualInterestExpense или quarterlyInterestExpense
+        const annualIE = tsData.find(ts => ts.meta?.type?.includes('annualInterestExpense'));
+        const quarterlyIE = tsData.find(ts => ts.meta?.type?.includes('quarterlyInterestExpense'));
+        
+        // Взимаме последната налична стойност
+        if (annualIE && annualIE.annualInterestExpense && annualIE.annualInterestExpense.length > 0) {
+           const latest = annualIE.annualInterestExpense[annualIE.annualInterestExpense.length - 1];
+           if (latest && latest.reportedValue) interestExpense = latest.reportedValue.raw || latest.reportedValue;
+        } else if (quarterlyIE && quarterlyIE.quarterlyInterestExpense && quarterlyIE.quarterlyInterestExpense.length > 0) {
+           // Ако имаме само тримесечни, вземаме последните 4 и ги сумираме (TTM)
+           const quarters = quarterlyIE.quarterlyInterestExpense.slice(-4);
+           interestExpense = quarters.reduce((sum, q) => sum + (q.reportedValue?.raw || q.reportedValue || 0), 0);
+        }
+      }
 
       // 3. Debt
       const totalDebt = getVal('financialData.totalDebt') || 
@@ -139,8 +179,16 @@ export const yahooService = {
         peg = forwardPE / growthEstimate;
       }
 
-      // СЪБИРАМЕ ВСИЧКИ ПАРАМЕТРИ ЗА ДЕБЪГ (като в Excel notes)
+      // СЪБИРАМЕ ВСИЧКИ ПАРАМЕТРИ ЗА ДЕБЪГ
       const rawMetrics = {
+        CALCULATED_FOR_APP: {
+          ebit_used: ebit,
+          operating_income_used: operatingIncome,
+          ebitda_used: ebitda,
+          interest_expense_used: interestExpense,
+          tax_rate_used: (taxRate * 100).toFixed(2) + '%',
+          invested_capital: investedCapital
+        },
         summary: summary,
         stats: stats,
         financials: financials,

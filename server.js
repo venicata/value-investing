@@ -45,7 +45,9 @@ app.get('/api/quote/:ticker', async (req, res) => {
       'balanceSheetHistoryQuarterly',
       'cashflowStatementHistoryQuarterly',
       'earnings',
-      'earningsTrend'
+      'earningsHistory',
+      'earningsTrend',
+      'financialsTemplate'
     ].join(',');
 
     let url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${ticker}?modules=${modules}`;
@@ -64,7 +66,28 @@ app.get('/api/quote/:ticker', async (req, res) => {
 
     console.log(`Fetching ${ticker}...`);
     const response = await axios.get(url, { headers });
-    res.json(response.data);
+    const data = response.data;
+
+    // --- FALLBACK: Fetch TimeSeries Data for Interest Expense ---
+    // Yahoo API v10 often returns 0 for Interest Expense. The TimeSeries API is more reliable.
+    try {
+      const tsUrl = `https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/${ticker}?symbol=${ticker}&type=annualInterestExpense,quarterlyInterestExpense&period1=493590046&period2=${Math.floor(Date.now() / 1000)}`;
+      console.log(`Fetching TimeSeries for ${ticker}...`);
+      const tsResponse = await axios.get(tsUrl, { headers });
+      
+      // Inject the timeseries data into the response so the frontend can use it
+      if (tsResponse.data && tsResponse.data.timeseries && tsResponse.data.timeseries.result) {
+        if (!data.quoteSummary) data.quoteSummary = { result: [{}] };
+        if (!data.quoteSummary.result[0].customOverrides) data.quoteSummary.result[0].customOverrides = {};
+        
+        data.quoteSummary.result[0].customOverrides.timeSeries = tsResponse.data.timeseries.result;
+      }
+    } catch (tsError) {
+      console.warn(`TimeSeries fetch failed for ${ticker}:`, tsError.message);
+    }
+    // ------------------------------------------------------------
+
+    res.json(data);
     
   } catch (error) {
     console.error(`Error fetching ${ticker}:`, error.message);
