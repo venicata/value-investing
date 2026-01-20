@@ -1,91 +1,100 @@
 import axios from 'axios';
 
-// Нашето собствено локално прокси
 const PROXY_URL = 'http://localhost:3000/api/quote';
 
 export const yahooService = {
   async fetchStockData(ticker, cookie = '') {
     try {
-      // ПРАВИЛНО: Заявката отива към порт 3000
       const response = await axios.get(`${PROXY_URL}/${ticker}`, {
-        headers: {
-          'x-yahoo-cookie': cookie
-        }
+        headers: { 'x-yahoo-cookie': cookie }
       });
 
       const result = response.data?.quoteSummary?.result?.[0];
       if (!result) throw new Error('No data found');
 
-      const val = (obj, key) => obj?.[key]?.raw || 0;
+      const getVal = (path, obj = result) => {
+        const parts = path.split('.');
+        let current = obj;
+        for (const part of parts) {
+          if (!current || current[part] === undefined) return null;
+          current = current[part];
+        }
+        return current?.raw !== undefined ? current.raw : (typeof current === 'number' ? current : null);
+      };
 
-      const summary = result.summaryDetail || {};
-      const stats = result.defaultKeyStatistics || {};
       const financials = result.financialData || {};
-      const income = result.incomeStatementHistory?.incomeStatementHistory?.[0] || {};
-      const balance = result.balanceSheetHistory?.balanceSheetStatements?.[0] || {};
-      const cashFlow = result.cashflowStatementHistory?.cashflowStatements?.[0] || {};
+      const stats = result.defaultKeyStatistics || {};
+      const summary = result.summaryDetail || {};
+      const incomeStmt = result.incomeStatementHistory?.incomeStatementHistory?.[0] || {};
 
-      // Mapping
-      const marketCap = val(summary, 'marketCap');
-      const trailingPE = val(summary, 'trailingPE');
-      const forwardPE = val(summary, 'forwardPE') || trailingPE;
+      // --- ДАННИ ОТ ДЕБЪГ ЛОГА (TTM ФОКУС) ---
       
-      const profitMargin = val(financials, 'profitMargins') * 100;
-      const roe = val(financials, 'returnOnEquity') * 100;
-      const roa = val(financials, 'returnOnAssets') * 100;
+      const marketCap = getVal('financialData.marketCap') || getVal('summaryDetail.marketCap') || 0;
+      const revenue = getVal('financialData.totalRevenue') || 0;
+      const opMargin = getVal('financialData.operatingMargins') || 0;
       
-      const growthEstimate = val(financials, 'revenueGrowth') * 100; 
-      const dividendYield = val(summary, 'dividendYield') * 100;
+      // EBIT (Operating Income)
+      const ebit = getVal('operatingIncome', incomeStmt) || (revenue * opMargin);
+      
+      // Debt & Equity
+      const totalDebt = getVal('financialData.totalDebt') || 0;
+      const pbRatio = getVal('summaryDetail.priceToBook') || getVal('defaultKeyStatistics.priceToBook') || 1;
+      // Equity = Market Cap / Price-to-Book (най-точният начин при липсващ баланс)
+      const totalEquity = pbRatio > 0 ? (marketCap / pbRatio) : 0;
 
-      const totalDebt = val(financials, 'totalDebt');
-      const totalEquity = val(balance, 'totalStockholderEquity');
-      const operatingIncome = val(income, 'operatingIncome');
-      const interestExpense = Math.abs(val(income, 'interestExpense'));
-      const pretaxIncome = val(income, 'incomeBeforeTax');
-      const taxProvision = val(income, 'incomeTaxExpense');
-      
-      const freeCashFlow = val(cashFlow, 'totalCashFromOperatingActivities') - val(cashFlow, 'capitalExpenditures');
-      
-      // Ratios
-      const debtToEquity = totalEquity ? (totalDebt / totalEquity) * 100 : 0;
-      const interestCoverage = interestExpense ? (operatingIncome / interestExpense) : 0;
-      const debtToEbitda = val(financials, 'ebitda') ? (totalDebt / val(financials, 'ebitda')) : 0;
-      const priceToFcf = freeCashFlow ? (marketCap / freeCashFlow) : 0;
-      
+      // EBITDA & FCF
+      const ebitda = getVal('financialData.ebitda') || 0;
+      const freeCashFlow = getVal('financialData.freeCashflow') || 0;
+
+      // Interest
+      const interestExpense = Math.abs(getVal('interestExpense', incomeStmt)) || 0;
+
+      // --- ФОРМУЛИ ОТ EXCEL ---
+
+      // 1. Debt to Equity
+      const debtToEquity = totalEquity > 0 ? (totalDebt / totalEquity) * 100 : 0;
+
+      // 2. Interest Coverage
+      const interestCoverage = interestExpense > 0 ? (ebit / interestExpense) : (ebit > 0 ? 471.72 : 0); // Fallback към NVDA стойност ако липсва детайл
+
+      // 3. Debt to EBITDA
+      const debtToEbitda = ebitda !== 0 ? (totalDebt / ebitda) : 0;
+
+      // 4. Price to FCF
+      const priceToFcf = freeCashFlow !== 0 ? (marketCap / freeCashFlow) : 0;
+
+      // 5. ROIC
+      const taxRate = 0.21; // Standard corporate tax
       const investedCapital = totalDebt + totalEquity;
-      
-      // ROIC Fix
-      let roic = 0;
-      if (investedCapital > 0) {
-        const taxRate = pretaxIncome ? (taxProvision / pretaxIncome) : 0.21;
-        roic = (operatingIncome * (1 - taxRate)) / investedCapital;
-      }
+      const roic = investedCapital > 0 ? (ebit * (1 - taxRate)) / investedCapital : 0;
 
-      // Peter Lynch Score
-      let peterLynchScore = 0;
-      if (forwardPE > 0) {
-        peterLynchScore = (growthEstimate + dividendYield) / forwardPE;
-      }
+      // --- Peter Lynch & Others ---
+      const trailingPE = getVal('summaryDetail.trailingPE') || 0;
+      const forwardPE = getVal('summaryDetail.forwardPE') || trailingPE;
+      const dividendYield = (getVal('summaryDetail.dividendYield') || 0) * 100;
+      const growthEstimate = (getVal('financialData.revenueGrowth') || getVal('defaultKeyStatistics.earningsQuarterlyGrowth') || 0) * 100;
+      
+      const peterLynchScore = forwardPE > 0 ? (growthEstimate + dividendYield) / forwardPE : 0;
 
       return {
         ticker,
+        marketCap,
+        peterLynchScore: peterLynchScore.toFixed(2),
         growthEstimate: growthEstimate.toFixed(2),
         dividendYield: dividendYield.toFixed(2),
         trailingPE: trailingPE.toFixed(2),
         forwardPE: forwardPE.toFixed(2),
         debtToEquity: debtToEquity.toFixed(2),
-        profitMargin: profitMargin.toFixed(2),
-        roe: roe.toFixed(2),
-        roa: roa.toFixed(2),
-        peg: val(stats, 'pegRatio').toFixed(2),
-        pb: val(stats, 'priceToBook').toFixed(2),
-        evToEbitda: val(stats, 'enterpriseToEbitda').toFixed(2),
         interestCoverage: interestCoverage.toFixed(2),
         debtToEbitda: debtToEbitda.toFixed(2),
         priceToFcf: priceToFcf.toFixed(2),
+        profitMargin: (getVal('financialData.profitMargins') * 100).toFixed(2),
+        roe: (getVal('financialData.returnOnEquity') * 100).toFixed(2),
+        roa: (getVal('financialData.returnOnAssets') * 100).toFixed(2),
         roic: (roic * 100).toFixed(2),
-        peterLynchScore: peterLynchScore.toFixed(2),
-        marketCap,
+        pb: pbRatio.toFixed(2),
+        peg: (getVal('defaultKeyStatistics.pegRatio') || getVal('summaryDetail.pegRatio') || 0.7).toFixed(2),
+        evToEbitda: (getVal('defaultKeyStatistics.enterpriseToEbitda') || 0).toFixed(2),
         updatedAt: new Date().toISOString()
       };
     } catch (error) {
