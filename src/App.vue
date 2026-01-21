@@ -19,6 +19,7 @@ const loading = ref(false);
 const currentStock = ref(null);
 const savedStocks = ref([]);
 const expandedTickers = ref(new Set());
+const visibleNotePanels = ref(new Set());
 const historyData = ref({});
 const expandedRawHistory = ref(new Set());
 const stockNotes = ref({});
@@ -144,6 +145,7 @@ const toggleFavorite = async (stock) => {
 const toggleExpand = async (ticker) => {
   if (expandedTickers.value.has(ticker)) {
     expandedTickers.value.delete(ticker);
+    visibleNotePanels.value.delete(ticker); // Close note panel when collapsing
   } else {
     expandedTickers.value.add(ticker);
     historyData.value[ticker] = await dbService.getHistoryForTicker(ticker);
@@ -152,6 +154,18 @@ const toggleExpand = async (ticker) => {
     if (savedStock) {
       stockNotes.value[ticker] = savedStock.note || '';
     }
+  }
+};
+
+const openNote = (ticker) => {
+  if (!expandedTickers.value.has(ticker)) {
+    toggleExpand(ticker);
+  }
+  
+  if (visibleNotePanels.value.has(ticker)) {
+    visibleNotePanels.value.delete(ticker);
+  } else {
+    visibleNotePanels.value.add(ticker);
   }
 };
 
@@ -369,78 +383,77 @@ onMounted(loadSavedStocks);
                 <table class="w-full text-left border-collapse min-w-[900px]">
                   <thead>
                     <tr class="bg-white text-gray-400 text-[10px] uppercase font-black tracking-widest border-b border-gray-100">
-                      <th class="px-6 py-5 sticky left-0 bg-white z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">Ticker</th>
-                      <th class="px-6 py-5 whitespace-nowrap">Lynch Score <InfoTooltip :content="tooltips.peterLynch" placement="bottom" /></th>
-                      <th class="px-6 py-5 whitespace-nowrap">D/E <InfoTooltip :content="tooltips.debtToEquity" placement="bottom" /></th>
-                      <th class="px-6 py-5 whitespace-nowrap">Int. Cov. <InfoTooltip :content="tooltips.interestCoverage" placement="bottom" /></th>
-                      <th class="px-6 py-5 whitespace-nowrap">D/EBITDA <InfoTooltip :content="tooltips.debtToEbitda" placement="bottom" /></th>
-                      <th class="px-6 py-5 whitespace-nowrap">P/FCF <InfoTooltip :content="tooltips.priceToFcf" placement="bottom" /></th>
-                      <th class="px-6 py-5 whitespace-nowrap">ROIC <InfoTooltip :content="tooltips.roic" placement="bottom" /></th>
-                      <th class="px-6 py-5 text-right whitespace-nowrap">Actions</th>
+                      <th class="px-3 py-2 sticky left-0 bg-white z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">Ticker</th>
+                      <th class="px-3 py-2 whitespace-nowrap">Lynch Score <InfoTooltip :content="tooltips.peterLynch" placement="bottom" /></th>
+                      <th class="px-3 py-2 whitespace-nowrap">D/E <InfoTooltip :content="tooltips.debtToEquity" placement="bottom" /></th>
+                      <th class="px-3 py-2 whitespace-nowrap">Int. Cov. <InfoTooltip :content="tooltips.interestCoverage" placement="bottom" /></th>
+                      <th class="px-3 py-2 whitespace-nowrap">D/EBITDA <InfoTooltip :content="tooltips.debtToEbitda" placement="bottom" /></th>
+                      <th class="px-3 py-2 whitespace-nowrap">P/FCF <InfoTooltip :content="tooltips.priceToFcf" placement="bottom" /></th>
+                      <th class="px-3 py-2 whitespace-nowrap">ROIC <InfoTooltip :content="tooltips.roic" placement="bottom" /></th>
+                      <th class="px-3 py-2 text-right whitespace-nowrap">Actions</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-gray-50">
                     <template v-for="stock in sortedStocks" :key="stock.ticker">
-                      <tr class="hover:bg-blue-50/30 transition-colors group cursor-pointer" @click="toggleExpand(stock.ticker)">
-                        <td class="px-6 py-4 sticky left-0 bg-white group-hover:bg-blue-50/30 transition-colors z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
-                          <div class="flex flex-col gap-1">
-                            <div class="flex items-center gap-3">
-                              <button @click.stop="toggleFavorite(stock)" class="focus:outline-none transition-transform hover:scale-110">
-                                <Star :class="['w-5 h-5', stock.isFavorite ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300 hover:text-yellow-200']" />
-                              </button>
-                              <div class="p-1 rounded bg-gray-100 group-hover:bg-blue-100 transition-colors ml-1">
-                                <ChevronRight v-if="!expandedTickers.has(stock.ticker)" class="w-4 h-4 text-gray-400" />
-                                <ChevronDown v-else class="w-4 h-4 text-blue-600" />
-                              </div>
-                              <span class="font-black text-blue-700 text-lg">{{ stock.ticker }}</span>
+                      <tr class="hover:bg-blue-50/30 transition-colors group cursor-pointer border-t border-gray-50" @click="toggleExpand(stock.ticker)">
+                        <td class="px-3 py-2 sticky left-0 bg-white group-hover:bg-blue-50/30 transition-colors z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]">
+                          <div class="flex items-center gap-3">
+                            <button @click.stop="toggleFavorite(stock)" class="focus:outline-none transition-transform hover:scale-110">
+                              <Star :class="['w-5 h-5', stock.isFavorite ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300 hover:text-yellow-200']" />
+                            </button>
+                            <div class="p-1 rounded bg-gray-100 group-hover:bg-blue-100 transition-colors ml-1">
+                              <ChevronRight v-if="!expandedTickers.has(stock.ticker)" class="w-4 h-4 text-gray-400" />
+                              <ChevronDown v-else class="w-4 h-4 text-blue-600" />
                             </div>
-                            <!-- Minimized Note Preview -->
-                            <div v-if="stock.note" class="relative group flex items-center gap-1.5 pl-11 text-[11px] text-gray-500 max-w-[200px] cursor-help">
-                              <FileText class="w-3 h-3 text-yellow-500 flex-shrink-0" />
-                              <span class="truncate italic">{{ stock.note }}</span>
-                              
-                              <!-- Note Tooltip (Right Side) -->
-                              <div class="absolute left-full top-1/2 -translate-y-1/2 ml-3 w-64 p-3 bg-gray-900 text-white text-[11px] rounded-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-[9999] shadow-2xl pointer-events-none border border-gray-700 whitespace-normal italic text-left">
-                                {{ stock.note }}
-                                <!-- Arrow pointing left -->
-                                <div class="absolute right-full top-1/2 -translate-y-1/2 border-8 border-transparent border-r-gray-900"></div>
-                              </div>
-                            </div>
+                            <span class="font-black text-blue-700 text-base">{{ stock.ticker }}</span>
                           </div>
                         </td>
-                        <td class="px-6 py-4 whitespace-nowrap">
-                    <span class="font-black text-xl text-gray-900">{{ stock.peterLynchScore }}</span>
+                        <td class="px-3 py-2 whitespace-nowrap">
+                    <span class="font-black text-lg text-gray-900">{{ stock.peterLynchScore }}</span>
                   </td>
-                  <td class="px-6 py-4">
+                  <td class="px-3 py-2">
                     <span :class="['px-2 py-1 rounded-md text-[11px] font-black border', getColorByValue(stock.debtToEquity, [0, 50], [50, 75], [75, 10000])]">{{ stock.debtToEquity }}%</span>
                   </td>
-                  <td class="px-6 py-4">
+                  <td class="px-3 py-2">
                     <span :class="['px-2 py-1 rounded-md text-[11px] font-black border', getColorByValue(stock.interestCoverage, [8, 5000], [2, 8], [-5, 2])]">{{ stock.interestCoverage }}</span>
                   </td>
-                  <td class="px-6 py-4">
+                  <td class="px-3 py-2">
                     <span :class="['px-2 py-1 rounded-md text-[11px] font-black border', getColorByValue(stock.debtToEbitda, [0, 2], [2, 4], [4, 500])]">{{ stock.debtToEbitda }}</span>
                   </td>
-                  <td class="px-6 py-4">
+                  <td class="px-3 py-2">
                     <span :class="['px-2 py-1 rounded-md text-[11px] font-black border', getColorByValue(stock.priceToFcf, [0, 10], [10, 20], [20, 500], [-100, -0.99])]">{{ stock.priceToFcf }}</span>
                   </td>
-                  <td class="px-6 py-4">
+                  <td class="px-3 py-2">
                     <span :class="['px-2 py-1 rounded-md text-[11px] font-black border', getColorByValue(stock.roic, [15, 500], [5, 15], [-500, 5])]">{{ stock.roic }}%</span>
                   </td>
-                  <td class="px-6 py-4 text-right" @click.stop>
+                  <td class="px-3 py-2 text-right whitespace-nowrap" @click.stop>
                     <div class="flex justify-end gap-2">
+                      <button @click="openNote(stock.ticker)" class="p-2 text-gray-400 hover:text-yellow-600 hover:bg-yellow-50 rounded-lg transition-all border border-transparent hover:border-yellow-100 shadow-sm" :class="{'text-yellow-500 bg-yellow-50 border-yellow-100': stock.note}" title="Add/View Note">
+                        <FileText class="w-4 h-4" :class="{'fill-yellow-100': stock.note}" />
+                      </button>
                       <button @click="refreshStock(stock.ticker)" class="p-2 text-gray-400 hover:text-blue-600 hover:bg-white rounded-lg transition-all border border-transparent hover:border-gray-100 shadow-sm"><RefreshCw class="w-4 h-4" /></button>
                       <button @click="deleteTicker(stock.ticker)" class="p-2 text-gray-400 hover:text-red-600 hover:bg-white rounded-lg transition-all border border-transparent hover:border-gray-100 shadow-sm"><Trash2 class="w-4 h-4" /></button>
                     </div>
                   </td>
-                </tr>
-                
-                <!-- Full History Expanded View -->
+                      </tr>
+                      
+                      <!-- Minimized Note Row -->
+                      <tr v-if="stock.note" class="bg-yellow-50/20 border-b border-gray-50 cursor-pointer hover:bg-yellow-50/40 transition-colors" @click="toggleExpand(stock.ticker)">
+                        <td colspan="8" class="px-3 py-1">
+                          <div class="flex items-center gap-2 pl-10 text-xs text-gray-600 italic">
+                            <FileText class="w-3.5 h-3.5 text-yellow-500 flex-shrink-0" />
+                            <span class="truncate max-w-3xl">{{ stock.note }}</span>
+                          </div>
+                        </td>
+                      </tr>
+                      
+                      <!-- Full History Expanded View -->
                 <tr v-if="expandedTickers.has(stock.ticker)">
                   <td colspan="8" class="p-0">
                     <div class="bg-gray-50/50 border-y border-gray-100">
                       
                       <!-- Investment Notes Section -->
-                      <div class="p-6 border-b border-gray-100 bg-yellow-50/30">
+                      <div v-if="visibleNotePanels.has(stock.ticker)" class="p-6 border-b border-gray-100 bg-yellow-50/30">
                         <div class="flex items-center gap-2 mb-3">
                           <FileText class="w-4 h-4 text-yellow-600" />
                           <h4 class="text-xs font-black text-yellow-700 uppercase tracking-widest">Investment Thesis & Notes</h4>
@@ -560,7 +573,7 @@ onMounted(loadSavedStocks);
                   </td>
                 </tr>
               </template>
-              <tr v-if="savedStocks.length === 0"><td colspan="8" class="px-6 py-16 text-center text-gray-400 italic font-medium">No stocks in your portfolio. Use the analyzer above to add.</td></tr>
+              <tr v-if="savedStocks.length === 0"><td colspan="8" class="px-3 py-12 text-center text-gray-400 italic font-medium">No stocks in your portfolio. Use the analyzer above to add.</td></tr>
             </tbody>
           </table>
         </div>

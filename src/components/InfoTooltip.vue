@@ -4,7 +4,7 @@
     
     <div 
       :class="[
-        'absolute left-1/2 -translate-x-1/2 w-64 p-3 bg-gray-900 text-white text-[11px] rounded-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-[9999] shadow-2xl pointer-events-none border border-gray-700',
+        'absolute left-1/2 -translate-x-1/2 w-72 p-3 bg-gray-900 font-light lowercase text-white whitespace-break-spaces text-[10px] leading-relaxed rounded-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-[9999] shadow-2xl pointer-events-none border border-gray-700 break-words',
         placement === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2'
       ]"
     >
